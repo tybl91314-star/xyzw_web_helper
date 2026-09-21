@@ -19,6 +19,7 @@ const errorCodeMap = {
   3300060: "扫荡条件不满足",
   1300040: "已按清单购买或当前没有可采购商品",
   1300050: "请修改您的采购次数",
+  13000070: "营地目标状态已变化，请刷新后重试",
   200020: "出了点小问题，请尝试重启游戏解决～",
   200160: "模块未开启",
   7500140: "请先输入密码",
@@ -179,6 +180,29 @@ export function registerDefaultCommands(reg) {
     .register("item_openpack")
     .register("rank_getserverrank")
 
+    // 宠物
+    .register("pet_openegg", { itemId: 37011 })
+    .register("pet_merge", {
+      fromSlotUId: { slot: 0, uId: "" },
+      toSlotUId: { slot: 0, uId: "" },
+      inheritSlot: 0,
+    })
+    .register("pet_activatebook", { petId: 0 })
+    .register("pet_claimbookreward", { petId: 0 })
+    .register("pet_useexpitem", {
+      slotUId: { slot: -1, uId: "" },
+      isOneClick: true,
+    })
+    .register("pet_quench", {
+      slotUId: { slot: -1, uId: "" },
+      // 游戏端传的是 BON Map；JSON 抓包会把 Map 显示成同样的 `{}`。
+      quenches: new Map(),
+      skipOrange: false,
+      seed: 0,
+      quenchId: 0,
+    })
+    .register("pet_reset", { slotUId: { slot: -1, uId: "" } })
+
     // 竞技场
     .register("arena_startarea")
     .register("fight_startlevel") // 获取 battleVersion
@@ -219,6 +243,26 @@ export function registerDefaultCommands(reg) {
     .register("league_getbattlefield")
     .register("league_getgroupopponent")
     .register("legion_signup") // 盐场报名
+
+    // 俱乐部营地
+    .register("club_getinfo")
+    .register("club_getrank")
+    .register("club_getgrouprank")
+    .register("club_gettargetteam", { targetId: 0 })
+    .register("club_getdefenserecord", { targetId: 0 })
+    .register("club_attack", {
+      nodeId: 0,
+      targetId: 0,
+      challengeCnt: 0,
+      failCnt: 0,
+      useItem: false,
+      teamSetParams: {},
+    })
+    .register("club_attackmonster")
+    .register("club_upgradelevel")
+    .register("club_claimlevelreward")
+    .register("club_taskclaim", { confId: 0 })
+    .register("club_draw")
 
     // 邮件
     .register("mail_getlist", { category: [0, 4, 5], lastId: 0, size: 60 })
@@ -314,6 +358,9 @@ export function registerDefaultCommands(reg) {
 
     // 梦魇相关
     .register("nightmare_getroleinfo")
+    .register("nightmare_clickturntable")
+    .register("nightmare_claimturnrewardtimes")
+    .register("nightmare_claimbook")
     .register("dungeon_selecthero")
     .register("bosstower_gethelprank")
     .register("dungeon_buymerchant")
@@ -409,6 +456,11 @@ export function registerDefaultCommands(reg) {
     .register("saltcup26_getbetinfo")
     .register("saltcup26_placebet", { matchId: "", pick: 0 })
 
+    // 咸鱼神杯全明星投票
+    .register("activitysummer_getvoteinfo")
+    .register("activitysummer_getvoteshowuserlist", { searchType: 0, randomNum: 3 })
+    .register("activitysummer_usevoteitem", { useNum: 1, targetId: 0 })
+
     // 比赛房间预约（预约奖励由游戏邮件发放，不在助手内领取）
     .register("pkroom_appoint")
 
@@ -416,6 +468,7 @@ export function registerDefaultCommands(reg) {
     .register("apex_getroleinfo")
     .register("apex_getguesslist", { scheduleId: 0, idx: 0 })
     .register("apex_guess", { teamId: "" })
+    .register("apex_guessclaim", { scheduleId: 0, teamId: "" })
 
     // 换皮闯关领奖
     .register("activity_startactegame", { actId: 0 });
@@ -1043,38 +1096,66 @@ export class XyzwWebSocketClient {
 
   /** 处理 Promise 响应 */
   _handlePromiseResponse(packet) {
-    // 优先使用resp字段进行响应匹配（新的正确方式）
-    if (packet.resp !== undefined && this.promises[packet.resp]) {
-      const promiseData = this.promises[packet.resp];
+    // 监控器/调试桥返回的数据可能是 { _raw, _rawData } 包装，而正常
+    // ProtoMsg 则直接暴露 cmd/resp/rawData。这里统一两种结构，避免服务端
+    // 已返回业务数据却因读不到 resp/cmd 而让请求最终超时。
+    const rawPacket = packet?._raw || packet || {};
+    const packetResp = packet?.resp ?? rawPacket?.resp;
+    const packetCmd = packet?.cmd ?? rawPacket?.cmd;
+    const packetCode = packet?.code ?? rawPacket?.code;
+    const packetHint = packet?.hint ?? rawPacket?.hint;
 
-      // 黑市列表请求可能伴随同一请求链上的同步/通知包。AI之王的游戏内
-      // 实现会等待 Store_GoodsListResp 更新 storeInfo 后才读取商品数据，
-      // 这里同样必须等到真正的列表响应，不能只凭 resp 序号提前结束。
+    let packetRawData;
+    try {
+      packetRawData = packet?._rawData ?? packet?.rawData;
+    } catch (error) {
+      gameLogger.warn("读取响应rawData失败:", error.message);
+    }
+
+    let responseBody =
+      packetRawData !== undefined
+        ? packetRawData
+        : packet?.decodedBody !== undefined
+          ? packet.decodedBody
+          : rawPacket?.decodedBody !== undefined
+            ? rawPacket.decodedBody
+            : packet?.body !== undefined
+              ? packet.body
+              : rawPacket?.body;
+
+    if (responseBody !== undefined && this.shouldDecodeBody(responseBody)) {
+      const decodedBody = this.decodeBodyForLog(responseBody);
+      if (decodedBody !== null) responseBody = decodedBody;
+    }
+
+    // 优先使用resp字段进行响应匹配（新的正确方式）
+    if (packetResp !== undefined && this.promises[packetResp]) {
+      const promiseData = this.promises[packetResp];
+
+      // 部分请求会伴随同一请求链上的同步/通知包。不能只凭 resp 序号
+      // 提前结束 Promise，必须等到该请求真正的业务响应。
       const responseCmd =
-        typeof packet.cmd === "string" ? packet.cmd.toLowerCase() : "";
-      if (
-        promiseData.originalCmd === "store_goodslist" &&
-        responseCmd !== "store_goodslistresp"
-      ) {
-        gameLogger.debug("忽略黑市列表请求关联的非列表响应", {
+        typeof packetCmd === "string" ? packetCmd.toLowerCase() : "";
+      const strictResponseCommands = {
+        store_goodslist: "store_goodslistresp",
+        fight_startpvp: "fight_startpvpresp",
+        club_getgrouprank: "club_getgrouprankresp",
+      };
+      const expectedResponseCmd = strictResponseCommands[promiseData.originalCmd];
+      if (expectedResponseCmd && responseCmd !== expectedResponseCmd) {
+        gameLogger.debug("忽略请求链上先到达的非业务响应", {
+          originalCmd: promiseData.originalCmd,
           responseCmd,
-          resp: packet.resp,
+          expectedResponseCmd,
+          resp: packetResp,
         });
         return;
       }
 
-      delete this.promises[packet.resp];
+      delete this.promises[packetResp];
       if (promiseData.timer) clearTimeout(promiseData.timer);
 
-      // 获取响应数据，优先使用 rawData（ProtoMsg 自动解码），然后 decodedBody（手动解码），最后 body
-      const responseBody =
-        packet.rawData !== undefined
-          ? packet.rawData
-          : packet.decodedBody !== undefined
-            ? packet.decodedBody
-            : packet.body;
-
-      if (packet.code === 0 || packet.code === undefined) {
+      if (packetCode === 0 || packetCode === undefined) {
         if (responseBody && typeof responseBody === "object") {
           responseBody._originalCmd = promiseData.originalCmd;
           responseBody._responseCmd = responseCmd;
@@ -1083,17 +1164,17 @@ export class XyzwWebSocketClient {
       } else {
         // 获取错误描述
         const errorDesc =
-          errorCodeMap[packet.code] || packet.hint || "未知错误";
+          errorCodeMap[packetCode] || packetHint || "未知错误";
 
         promiseData.reject(
-          new Error(formatServerErrorMessage(packet.code, errorDesc)),
+          new Error(formatServerErrorMessage(packetCode, errorDesc)),
         );
       }
       return;
     }
 
     // 兼容旧的基于cmd名称的匹配方式（保留为向后兼容）
-    const cmd = packet.cmd;
+    const cmd = packetCmd;
     if (!cmd) return;
     const respCmdKey = typeof cmd === "string" ? cmd.toLowerCase() : cmd;
 
@@ -1111,8 +1192,18 @@ export class XyzwWebSocketClient {
       legion_getarearankresp: "legion_getarearank",
       legionwar_getgoldmonthwarrankresp: "legionwar_getgoldmonthwarrank",
       nightmare_getroleinforesp: "nightmare_getroleinfo",
+      nightmare_clickturntableresp: "nightmare_clickturntable",
+      nightmare_claimturnrewardtimesresp: "nightmare_claimturnrewardtimes",
+      nightmare_claimbookresp: "nightmare_claimbook",
       studyresp: "study_startgame",
       role_getroleinforesp: "role_getroleinfo",
+      pet_openeggresp: "pet_openegg",
+      pet_mergeresp: "pet_merge",
+      pet_activatebookresp: "pet_activatebook",
+      pet_claimbookrewardresp: "pet_claimbookreward",
+      pet_useexpitemresp: "pet_useexpitem",
+      pet_quenchresp: "pet_quench",
+      pet_resetresp: "pet_reset",
       hero_recruitresp: "hero_recruit",
       friend_batchresp: "friend_batch",
       system_claimhanguprewardresp: "system_claimhangupreward",
@@ -1133,6 +1224,7 @@ export class XyzwWebSocketClient {
       mail_getlistresp: "mail_getlist",
       mail_changestateresp: "mail_changestate",
       store_goodslistresp: "store_goodslist",
+      club_drawresp: "club_draw",
       store_buyresp: ["store_purchase", "store_buy"],
       store_refreshresp: "store_refresh",
       system_getdatabundleverresp: "system_getdatabundlever",
@@ -1165,6 +1257,16 @@ export class XyzwWebSocketClient {
       league_getgroupopponentresp: "league_getgroupopponent",
       legion_signupresp: "legion_signup",
       legion_payloadsignupresp: "legion_payloadsignup",
+      club_getinforesp: "club_getinfo",
+      club_getrankresp: "club_getrank",
+      club_getgrouprankresp: "club_getgrouprank",
+      club_gettargetteamresp: "club_gettargetteam",
+      club_getdefenserecordresp: "club_getdefenserecord",
+      club_attackresp: "club_attack",
+      club_attackmonsterresp: "club_attackmonster",
+      club_upgradelevelresp: "club_upgradelevel",
+      club_claimlevelrewardresp: "club_claimlevelreward",
+      club_taskclaimresp: "club_taskclaim",
       pearl_replaceskillresp: "pearl_replaceskill",
       pearl_exchangeskillresp: "pearl_exchangeskill",
       pearl_unloadskillresp: "pearl_unloadskill",
@@ -1207,10 +1309,14 @@ export class XyzwWebSocketClient {
       // 盐杯竞猜响应映射
       saltcup26_getbetinforesp: "saltcup26_getbetinfo",
       saltcup26_placebetresp: "saltcup26_placebet",
+      activitysummer_getvoteinforesp: "activitysummer_getvoteinfo",
+      activitysummer_getvoteshowuserlistresp: "activitysummer_getvoteshowuserlist",
+      activitysummer_usevoteitemresp: "activitysummer_usevoteitem",
       pkroom_appointresp: "pkroom_appoint",
       apex_getroleinforesp: "apex_getroleinfo",
       apex_getguesslistresp: "apex_getguesslist",
       apex_guessresp: "apex_guess",
+      apex_guessclaimresp: "apex_guessclaim",
       activity_takeegamerewardresp: "activity_startactegame",
       // 换皮闯关相关响应映射
       towers_getinforesp: "towers_getinfo",
@@ -1262,29 +1368,21 @@ export class XyzwWebSocketClient {
         delete this.promises[requestId];
         if (promiseData.timer) clearTimeout(promiseData.timer);
 
-        // 获取响应数据，优先使用 rawData（ProtoMsg 自动解码），然后 decodedBody（手动解码），最后 body
-        const responseBody =
-          packet.rawData !== undefined
-            ? packet.rawData
-            : packet.decodedBody !== undefined
-              ? packet.decodedBody
-              : packet.body;
-
         // 附加原始命令名到响应对象
         if (responseBody && typeof responseBody === "object") {
           responseBody._originalCmd = promiseData.originalCmd;
           responseBody._responseCmd = respCmdKey;
         }
 
-        if (packet.code === 0 || packet.code === undefined) {
+        if (packetCode === 0 || packetCode === undefined) {
           promiseData.resolve(responseBody || packet);
         } else {
           // 获取错误描述
           const errorDesc =
-            errorCodeMap[packet.code] || packet.hint || "未知错误";
+            errorCodeMap[packetCode] || packetHint || "未知错误";
 
           promiseData.reject(
-            new Error(formatServerErrorMessage(packet.code, errorDesc)),
+            new Error(formatServerErrorMessage(packetCode, errorDesc)),
           );
         }
         break;

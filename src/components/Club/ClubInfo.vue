@@ -298,19 +298,11 @@
           </n-tab-pane>
 
           <n-tab-pane
-            name="racing"
-            tab="疯狂赛车"
+            name="camp"
+            tab="营地攻打"
             display-directive="show:lazy"
           >
-            <ClubCarKing />
-          </n-tab-pane>
-
-          <n-tab-pane
-            name="carsocre"
-            tab="赛车积分信息"
-            display-directive="show:lazy"
-          >
-            <CarScoreInfo inline />
+            <CampMemberAttackStats ref="campStatsRef" />
           </n-tab-pane>
 
           <n-tab-pane
@@ -620,8 +612,7 @@ import { getEquipmentQuenchStats } from "@/utils/equipmentQuenchStats";
 import { Copy, Refresh, People, BarChart, Flame, Skull, Megaphone, Person, ShieldCheckmark } from "@vicons/ionicons5";
 import ClubHistoryRecords from "./ClubHistoryRecords.vue";
 import ClubWeirdTowerInfo from "./ClubWeirdTowerInfo.vue";
-import CarScoreInfo from "./CarScoreInfo.vue";
-import ClubCarKing from "../ClubCarKing.vue";
+import CampMemberAttackStats from "./CampMemberAttackStats.vue";
 import { $emit } from "@/stores/events";
 import { HERO_DICT, legacycolor, HeroFillInfo, getLineupType, LINEUP_RULES } from "@/utils/HeroList";
 import html2canvas from 'html2canvas';
@@ -633,8 +624,7 @@ const dialog = useDialog();
 const clubFeatureTabs = [
   { value: "overview", label: "概览" },
   { value: "members", label: "成员" },
-  { value: "racing", label: "疯狂赛车" },
-  { value: "carsocre", label: "赛车积分" },
+  { value: "camp", label: "营地攻打" },
   { value: "weirdtower", label: "怪异塔信息" },
   { value: "history", label: "历史战绩" },
 ];
@@ -1420,6 +1410,7 @@ const rejectAll = () => {
 };
 
 const activeTab = ref("overview");
+const campStatsRef = ref(null);
 
 // 申请列表状态
 const showApplyList = ref(false);
@@ -1533,12 +1524,16 @@ onMounted(() => {
   // $emit.on("legion_applylistresp", handleApplyListResp);
 });
 
-watch(activeTab, (val) => {
+watch(activeTab, async (val) => {
   if (val === "members" && !batchLoading.value) {
     const hasLineup = members.value.some((m) => m.lineupType);
     if (!hasLineup) {
       fetchAllMembersLineup();
     }
+  }
+  if (val === "camp") {
+    await nextTick();
+    campStatsRef.value?.loadStats();
   }
 });
 
@@ -1621,6 +1616,9 @@ const refreshClub = () => {
   if (activeTab.value === "members") {
     fetchAllMembersLineup();
   }
+  if (activeTab.value === "camp") {
+    campStatsRef.value?.loadStats();
+  }
 };
 
 const jobLabel = (job) => {
@@ -1644,6 +1642,14 @@ const formatNumber = (num) => {
 
 <style scoped lang="scss">
 .club-info {
+  width: 100%;
+  min-width: 0;
+
+  :deep(.card-content) {
+    min-width: 0;
+    margin-bottom: 0;
+  }
+
   .toolbar {
     display: flex;
     justify-content: flex-end;
@@ -1711,8 +1717,14 @@ const formatNumber = (num) => {
   }
 }
 
-.club-feature-tabs :deep(.n-tabs-nav) {
+.club-feature-tabs > :deep(.n-tabs-nav) {
   display: none !important;
+}
+
+.club-feature-tabs :deep(.n-tabs-pane-wrapper),
+.club-feature-tabs :deep(.n-tab-pane) {
+  width: 100%;
+  min-width: 0;
 }
 
 .club-section-nav {
@@ -1723,6 +1735,27 @@ const formatNumber = (num) => {
   margin-bottom: 12px;
   padding: 8px;
   background: var(--bg-primary, #fff);
+}
+
+@media (max-width: 768px) {
+  .club-info {
+    padding: 10px 6px;
+  }
+
+  .club-info :deep(.card-header) {
+    gap: 7px;
+    margin-bottom: 10px;
+  }
+
+  .club-section-nav {
+    gap: 5px;
+    margin-bottom: 8px;
+    padding: 4px 0;
+  }
+
+  .club-feature-tabs :deep(.n-tab-pane) {
+    padding: 0;
+  }
 }
 
 .club-section-button {

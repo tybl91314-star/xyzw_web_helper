@@ -340,39 +340,6 @@
                 </n-button>
                 <n-button
                   size="small"
-                  @click="batchSmartSendCar"
-                  :disabled="
-                    isRunning ||
-                    selectedTokens.length === 0 ||
-                    !isCarActivityOpen
-                  "
-                >
-                  智能发车
-                </n-button>
-                <n-button
-                  size="small"
-                  @click="batchDirectSendCar"
-                  :disabled="
-                    isRunning ||
-                    selectedTokens.length === 0 ||
-                    !isCarActivityOpen
-                  "
-                >
-                  直接发车
-                </n-button>
-                <n-button
-                  size="small"
-                  @click="batchClaimCars"
-                  :disabled="
-                    isRunning ||
-                    selectedTokens.length === 0 ||
-                    !isCarActivityOpen
-                  "
-                >
-                  一键收车
-                </n-button>
-                <n-button
-                  size="small"
                   @click="store_purchase"
                   :disabled="isRunning || selectedTokens.length === 0"
                 >
@@ -474,33 +441,88 @@
                 >
                   逐鹿盐山竞猜
                 </n-button>
+                <n-button
+                  size="small"
+                  @click="batchSummerAllStarVote"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                >
+                  咸鱼神杯全明星投票
+                </n-button>
               </div>
             </n-tab-pane>
-            <n-tab-pane name="baoku" tab="宝库">
-              <n-space>
+            <n-tab-pane name="pet" tab="宠物">
+              <div class="pet-action-box pet-merge-box">
+                <div class="pet-merge-row">
+                  <span class="pet-control-label">合成最高品质</span>
+                  <n-select
+                    v-model:value="petMaxQuality"
+                    :options="PET_QUALITY_OPTIONS"
+                    size="small"
+                    class="pet-quality-select"
+                    :disabled="isRunning"
+                  />
+                  <n-button
+                    size="small"
+                    type="primary"
+                    @click="batchPetMerge(petMaxQuality)"
+                    :disabled="isRunning || selectedTokens.length === 0"
+                  >
+                    宠物一键合成
+                  </n-button>
+                </div>
+              </div>
+              <div class="pet-secondary-row">
                 <n-button
                   size="small"
-                  @click="batchbaoku13"
-                  :disabled="
-                    isRunning ||
-                    selectedTokens.length === 0 ||
-                    !isbaokuActivityOpen
-                  "
+                  @click="batchPetAtlas"
+                  :disabled="isRunning || selectedTokens.length === 0"
                 >
-                  一键宝库前3层
+                  宠物图鉴激活
                 </n-button>
+              </div>
+              <div class="pet-action-box pet-first-red-box">
+                <div class="pet-first-red-fields">
+                  <label class="pet-first-red-field">
+                    <span>每轮精炼次数</span>
+                    <n-input-number
+                      v-model:value="petFirstRedSettings.maxQuenchesPerCycle"
+                      :min="6"
+                      :max="100"
+                      :precision="0"
+                      size="small"
+                      :disabled="isRunning"
+                    />
+                  </label>
+                  <label class="pet-first-red-field">
+                    <span>精炼道具上限</span>
+                    <n-input-number
+                      v-model:value="petFirstRedSettings.maxQuenchItemUse"
+                      :min="10"
+                      :max="100000"
+                      :step="10"
+                      :precision="0"
+                      size="small"
+                      :disabled="isRunning"
+                    />
+                  </label>
+                </div>
                 <n-button
                   size="small"
-                  @click="batchbaoku45"
-                  :disabled="
-                    isRunning ||
-                    selectedTokens.length === 0 ||
-                    !isbaokuActivityOpen
-                  "
+                  type="warning"
+                  class="pet-first-red-button"
+                  @click="batchPetFirstRed(
+                    petFirstRedSettings.maxQuenchesPerCycle,
+                    petFirstRedSettings.maxQuenchItemUse,
+                  )"
+                  :disabled="isRunning || selectedTokens.length === 0"
                 >
-                  一键宝库4,5层
+                  <span>最大收益</span>
+                  <span>宠物首红</span>
                 </n-button>
-              </n-space>
+                <div class="function-hint pet-first-red-hint">
+                  处理当前上阵宠物：已有红色词条直接退出；否则升级至50级，每轮精炼达到设定总次数仍未出红则重生后重试（总次数包含前6次开槽）。
+                </div>
+              </div>
             </n-tab-pane>
             <n-tab-pane name="weirdTower" tab="怪异塔">
               <n-space>
@@ -606,6 +628,13 @@
                 </n-button>
                 <n-button
                   size="small"
+                  @click="batchClaimNightmareCompass"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                >
+                  十殿罗盘奖励领取
+                </n-button>
+                <n-button
+                  size="small"
                   @click="batchMarkMailRead"
                   :disabled="isRunning || selectedTokens.length === 0"
                 >
@@ -651,6 +680,94 @@
                   批量功法残卷赠送
                 </n-button>
               </n-space>
+            </n-tab-pane>
+            <n-tab-pane name="camp" tab="营地">
+              <div class="camp-normal-attack-box">
+                <div class="camp-normal-attack-title">玩家目标攻打设置（仅用于“一键攻打”）</div>
+                <div class="camp-controls">
+                  <label>
+                    <span>最多攻打次数</span>
+                    <n-input-number
+                      v-model:value="campAttackSettings.maxAttacks"
+                      :min="1"
+                      :max="10"
+                      size="small"
+                    />
+                  </label>
+                  <label>
+                    <span>区域优先级</span>
+                    <n-input
+                      v-model:value="campAttackSettings.regionPriority"
+                      maxlength="3"
+                      placeholder="如 321"
+                      size="small"
+                    />
+                  </label>
+                  <label>
+                    <span>目标难度</span>
+                    <n-select
+                      v-model:value="campAttackSettings.targetDifficulty"
+                      :options="CAMP_DIFFICULTY_OPTIONS"
+                      size="small"
+                    />
+                  </label>
+                  <label>
+                    <span>切磋次数</span>
+                    <n-input-number
+                      v-model:value="campAttackSettings.sparringCount"
+                      :min="1"
+                      :max="100"
+                      size="small"
+                    />
+                  </label>
+                  <label>
+                    <span>切磋胜率阈值（%）</span>
+                    <n-input-number
+                      v-model:value="campAttackSettings.winRateThreshold"
+                      :min="0"
+                      :max="100"
+                      size="small"
+                    />
+                  </label>
+                  <n-button
+                    type="primary"
+                    size="small"
+                    @click="batchCampAttack"
+                    :disabled="isRunning || selectedTokens.length === 0"
+                  >
+                    一键攻打
+                  </n-button>
+                </div>
+              </div>
+              <div class="camp-independent-actions">
+                <n-button
+                  type="primary"
+                  size="small"
+                  @click="batchCampAirdropAttack"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                >
+                  一键攻打空投
+                </n-button>
+                <n-button
+                  type="primary"
+                  size="small"
+                  @click="batchCampReputationAndTasks"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                >
+                  声望升级任务领取
+                </n-button>
+                <n-button
+                  type="primary"
+                  size="small"
+                  @click="batchCampBonfireLottery"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                >
+                  一键篝火抽奖
+                </n-button>
+              </div>
+              <div class="camp-tip">
+                玩家目标攻打：同俱乐部按当前装备红淬从低到高排队，不同俱乐部并行；只切磋当前符合所选难度的目标，达到胜率阈值后攻打。空投、声望任务和篝火抽奖均不使用上方设置，账号可并行执行。
+              </div>
             </n-tab-pane>
             <n-tab-pane name="monthly" tab="月度">
               <n-space>
@@ -2558,7 +2675,19 @@ import {
   createTasksLegacy,
   createTasksFootball,
   createTasksPKRoom,
+  createTasksNightmare,
   createTasksApexGuess,
+  createTasksSummerAllStarVote,
+  createTasksCamp,
+  createTasksPet,
+  PET_QUALITY_OPTIONS,
+  CAMP_DIFFICULTY_OPTIONS,
+  DEFAULT_CAMP_ATTACK_SETTINGS,
+  extractCampAccountMeta,
+  groupCampAccounts,
+  isClubWarChallengeTime,
+  runCampAttackForAccount,
+  runCampAirdropAttackForAccount,
 } from "@/utils/batch";
 
 import { merchantConfig, goldItemsConfig } from "@/utils/dreamConstants";
@@ -2567,16 +2696,41 @@ import { merchantConfig, goldItemsConfig } from "@/utils/dreamConstants";
 const tokenStore = useTokenStore();
 const message = useMessage();
 const weirdTowerMaxClimb = ref(10);
+const petMaxQuality = ref(Number(localStorage.getItem("petMaxQuality")) || 5);
+watch(petMaxQuality, (value) => localStorage.setItem("petMaxQuality", String(value)));
+const savedPetFirstRedSettings = localStorage.getItem("petFirstRedSettings");
+const petFirstRedSettings = reactive({
+  maxQuenchesPerCycle: 10,
+  maxQuenchItemUse: 500,
+  ...(savedPetFirstRedSettings ? JSON.parse(savedPetFirstRedSettings) : {}),
+});
+watch(
+  petFirstRedSettings,
+  (value) => localStorage.setItem("petFirstRedSettings", JSON.stringify(value)),
+  { deep: true },
+);
 const activeBatchFunctionTab = ref("daily");
 const batchFunctionTabs = [
   { value: "daily", label: "日常" },
   { value: "dungeon", label: "副本" },
-  { value: "baoku", label: "宝库" },
+  { value: "pet", label: "宠物" },
   { value: "weirdTower", label: "怪异塔" },
   { value: "resource", label: "资源" },
   { value: "legacy", label: "功法" },
+  { value: "camp", label: "营地" },
   { value: "monthly", label: "月度" },
 ];
+
+const savedCampAttackSettings = localStorage.getItem("campAttackSettings");
+const campAttackSettings = reactive({
+  ...DEFAULT_CAMP_ATTACK_SETTINGS,
+  ...(savedCampAttackSettings ? JSON.parse(savedCampAttackSettings) : {}),
+});
+watch(
+  campAttackSettings,
+  (value) => localStorage.setItem("campAttackSettings", JSON.stringify(value)),
+  { deep: true },
+);
 
 // 排序配置（从localStorage读取，与TokenImport共享）
 const savedSortConfig = localStorage.getItem("tokenSortConfig");
@@ -3220,9 +3374,14 @@ const taskGroupDefinitions = [
       "batchBuyDreamItems",
       "batchMatchAppointment",
       "batchApexGuess",
+      "batchSummerAllStarVote",
     ],
   },
-  { name: "baoku", label: "宝库", tasks: ["batchbaoku13", "batchbaoku45"] },
+  {
+    name: "pet",
+    label: "宠物",
+    tasks: ["batchPetMerge", "batchPetAtlas", "batchPetFirstRed"],
+  },
   {
     name: "weirdTower",
     label: "怪异塔",
@@ -3241,6 +3400,7 @@ const taskGroupDefinitions = [
       "batchFishSpiritUpgrade",
       "batchBookUpgrade",
       "batchClaimStarRewards",
+      "batchClaimNightmareCompass",
       "batchMarkMailRead",
       "batchDeleteReadMails",
       "legion_storebuygoods",
@@ -5317,6 +5477,172 @@ const { createExecution, finishExecution, createQueuedTasks, stopAll } =
     tokenStore, addLog, message, loadSettings,
   });
 
+const batchCampOperation = async (airdrop = false) => {
+  if (selectedTokens.value.length === 0) return;
+  if (!isClubWarChallengeTime()) {
+    message.warning("营地挑战仅在周二、周三、周四 08:00-22:00 开放");
+    return;
+  }
+
+  const execution = createExecution();
+  const accountIds = [...new Set(selectedTokens.value)];
+  const tokenMap = new Map(tokens.value.map((token) => [token.id, token]));
+  const settings = JSON.parse(JSON.stringify(campAttackSettings));
+  const operationName = airdrop ? "营地空投" : "营地";
+  accountIds.forEach((tokenId) => { tokenStatus.value[tokenId] = "waiting"; });
+
+  const runConnected = async (tokenId, callback) => {
+    const token = tokenMap.get(tokenId);
+    const manager = createConnectionManager({
+      tokenStore,
+      batchSettings: execution.deps.batchSettings,
+      addLog,
+      shouldStop: () => execution.cancelled,
+    });
+    try {
+      await manager.ensureConnection(tokenId, tokens.value);
+      return await callback(token);
+    } finally {
+      tokenStore.closeWebSocketConnection(tokenId);
+      manager.releaseConnectionSlot();
+      addLog({
+        time: new Date().toLocaleTimeString(),
+        message: `${token?.name || tokenId} 连接已关闭  (队列: ${manager.connectionQueue.active}/${execution.deps.batchSettings.maxActive})`,
+        type: "info",
+      });
+    }
+  };
+
+  try {
+    let groups;
+    if (airdrop) {
+      // 空投不与俱乐部玩家目标竞争，也不需要按红淬排队。每个账号独立成组，
+      // 交给全局连接并发上限同时执行。
+      groups = new Map(accountIds.map((tokenId) => {
+        const token = tokenMap.get(tokenId);
+        return [tokenId, [{
+          tokenId,
+          tokenName: token?.name || tokenId,
+          roleId: 0,
+        }]];
+      }));
+      addLog({
+        time: new Date().toLocaleTimeString(),
+        message: "营地空投无需读取装备红淬或按俱乐部排队，选中账号并行执行",
+        type: "info",
+      });
+    } else {
+      addLog({
+        time: new Date().toLocaleTimeString(),
+        message: "正在读取账号俱乐部与当前装备红淬，用于生成营地队列...",
+        type: "info",
+      });
+      const discovered = await Promise.all(accountIds.map((tokenId) =>
+        accountTaskQueue.run(tokenId, async () => {
+          tokenStatus.value[tokenId] = "running";
+          try {
+            return await runConnected(tokenId, async (token) => {
+              const roleResponse = await tokenStore.sendMessageWithPromise(tokenId, "role_getroleinfo", {}, 10000);
+              const [legionResponse, clubResponse] = await Promise.all([
+                tokenStore.sendMessageWithPromise(tokenId, "legion_getinfo", {}, 10000),
+                tokenStore.sendMessageWithPromise(tokenId, "club_getinfo", {}, 10000),
+              ]);
+              const meta = extractCampAccountMeta({ token, roleResponse, legionResponse, clubResponse });
+              if (!meta.clubId || meta.clubId === "0") throw new Error("未加入俱乐部或未报名营地");
+              addLog({
+                time: new Date().toLocaleTimeString(),
+                message: `${meta.tokenName}：${meta.clubName}，当前装备红淬 ${meta.redQuench}`,
+                type: "info",
+              });
+              return meta;
+            });
+          } catch (error) {
+            tokenStatus.value[tokenId] = "failed";
+            addLog({
+              time: new Date().toLocaleTimeString(),
+              message: `${tokenMap.get(tokenId)?.name || tokenId} 营地队列信息读取失败：${error.message}`,
+              type: "error",
+            });
+            return null;
+          }
+        }, { shouldStop: () => execution.cancelled }),
+      ));
+
+      groups = groupCampAccounts(discovered.filter(Boolean));
+      for (const group of groups.values()) {
+        const names = group.map((account) => `${account.tokenName}(红${account.redQuench})`).join(" → ");
+        addLog({
+          time: new Date().toLocaleTimeString(),
+          message: `${group[0].clubName} 营地队列：${names}`,
+          type: "info",
+        });
+      }
+    }
+
+    await Promise.all([...groups.values()].map(async (group) => {
+      for (const account of group) {
+        if (execution.cancelled) break;
+        await accountTaskQueue.run(account.tokenId, async () => {
+          tokenStatus.value[account.tokenId] = "running";
+          try {
+            await runConnected(account.tokenId, async () => {
+              addLog({
+                time: new Date().toLocaleTimeString(),
+                message: `=== ${account.tokenName} 开始${operationName}攻打 ===`,
+                type: "info",
+              });
+              const runner = airdrop
+                ? runCampAirdropAttackForAccount
+                : runCampAttackForAccount;
+              const result = await runner({
+                tokenId: account.tokenId,
+                roleId: account.roleId,
+                settings,
+                shouldStop: () => execution.cancelled,
+                send: (cmd, params, timeout) =>
+                  tokenStore.sendMessageWithPromise(account.tokenId, cmd, params, timeout),
+                addLog: (text, type = "info") => addLog({
+                  time: new Date().toLocaleTimeString(),
+                  message: `${account.tokenName} ${text}`,
+                  type,
+                }),
+                delay: (minimumMs = 0) => new Promise((resolve) =>
+                  setTimeout(resolve, Math.max(
+                    minimumMs,
+                    execution.deps.batchSettings.battleDelay || 500,
+                  ))),
+              });
+              tokenStatus.value[account.tokenId] = "completed";
+              addLog({
+                time: new Date().toLocaleTimeString(),
+                message: `=== ${account.tokenName} ${operationName}完成：攻打 ${result.performed} 次，胜利 ${result.successes} 次${airdrop ? "" : `，切磋 ${result.simulations} 次`} ===`,
+                type: "success",
+              });
+            });
+          } catch (error) {
+            tokenStatus.value[account.tokenId] = "failed";
+            addLog({
+              time: new Date().toLocaleTimeString(),
+              message: `${account.tokenName} ${operationName}攻打失败：${error.message}`,
+              type: "error",
+            });
+          }
+        }, { shouldStop: () => execution.cancelled });
+      }
+    }));
+
+    if (execution.cancelled) message.warning(`${operationName}攻打已停止`);
+    else if (accountIds.some((id) => tokenStatus.value[id] === "failed")) {
+      message.warning(`${operationName}攻打结束，存在失败账号，请查看日志`);
+    } else message.success(`${operationName}一键攻打完成`);
+  } finally {
+    finishExecution(execution);
+  }
+};
+
+const batchCampAttack = () => batchCampOperation(false);
+const batchCampAirdropAttack = () => batchCampOperation(true);
+
 // 初始化任务模块
 const tasksHangUp = createQueuedTasks(createTasksHangUp);
 const {
@@ -5384,9 +5710,22 @@ const { batchFootballBet } = tasksFootball;
 
 const tasksPKRoom = createQueuedTasks(createTasksPKRoom);
 const { batchMatchAppointment } = tasksPKRoom;
+const tasksNightmare = createQueuedTasks(createTasksNightmare);
+const { batchClaimNightmareCompass } = tasksNightmare;
+const tasksCamp = createQueuedTasks(createTasksCamp);
+const {
+  batchCampReputationAndTasks,
+  batchCampBonfireLottery,
+} = tasksCamp;
+
+const tasksPet = createQueuedTasks(createTasksPet);
+const { batchPetMerge, batchPetAtlas, batchPetFirstRed } = tasksPet;
 
 const tasksApexGuess = createQueuedTasks(createTasksApexGuess);
 const { batchApexGuess } = tasksApexGuess;
+
+const tasksSummerAllStarVote = createQueuedTasks(createTasksSummerAllStarVote);
+const { batchSummerAllStarVote } = tasksSummerAllStarVote;
 
 // 盐杯竞猜 pick 选择
 const footballPick = ref(3);
@@ -5525,7 +5864,8 @@ const { startBatch } = createQueuedTasks(createDailyTasks);
 const batchTaskRegistry = {
   startBatch, ...tasksHangUp, ...tasksBottle, ...tasksTower, ...tasksCar,
   ...tasksItem, ...tasksDungeon, ...tasksArena, ...tasksStore, ...tasksLegacy,
-  ...tasksFootball, ...tasksPKRoom, ...tasksApexGuess,
+  ...tasksFootball, ...tasksPKRoom, ...tasksApexGuess, ...tasksNightmare,
+  ...tasksCamp, ...tasksPet, ...tasksSummerAllStarVote,
 };
 
 const stopBatch = () => {
@@ -5971,6 +6311,123 @@ const stopBatch = () => {
   display: none;
 }
 
+.pet-action-box {
+  padding: 12px;
+  border: 1px solid #e5e7eb;
+  border-radius: 8px;
+  background: #fafbfc;
+}
+
+.pet-merge-box,
+.pet-first-red-fields {
+  display: grid;
+  gap: 10px;
+}
+
+.pet-merge-row,
+.pet-secondary-row,
+.pet-first-red-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pet-merge-row {
+  flex-wrap: nowrap;
+}
+
+.pet-secondary-row {
+  margin-top: 10px;
+}
+
+.pet-control-label,
+.pet-first-red-field > span {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.pet-quality-select {
+  width: 84px;
+  flex: 0 0 84px;
+}
+
+.pet-first-red-box {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) 96px;
+  align-items: stretch;
+  gap: 10px 14px;
+  margin-top: 12px;
+}
+
+.pet-first-red-field {
+  justify-content: space-between;
+}
+
+.pet-first-red-field :deep(.n-input-number) {
+  width: 110px;
+  flex: 0 0 110px;
+}
+
+.pet-first-red-button {
+  width: 96px;
+  height: auto;
+  min-height: 68px;
+  white-space: normal;
+}
+
+.pet-first-red-button :deep(.n-button__content) {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.35;
+}
+
+.pet-first-red-hint {
+  grid-column: 1 / -1;
+  margin-top: 0;
+}
+
+.camp-normal-attack-box {
+  padding: 12px;
+  border: 1px solid #d9e2ef;
+  border-radius: 8px;
+  background: #f7faff;
+}
+
+.camp-normal-attack-title {
+  margin-bottom: 10px;
+  color: #3b6ca8;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.camp-controls {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(110px, 1fr)) auto;
+  gap: 10px;
+  align-items: end;
+}
+
+.camp-controls label {
+  display: grid;
+  gap: 5px;
+  color: #4e5969;
+  font-size: 13px;
+}
+
+.camp-independent-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.camp-tip {
+  margin-top: 10px;
+  color: #86909c;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
 :global(.task-template-manager-modal.n-card) {
   width: min(800px, calc(100vw - 24px));
   max-height: calc(100dvh - var(--mobile-status-bar-gap, 24px) - 90px);
@@ -6275,6 +6732,55 @@ const stopBatch = () => {
 }
 
 @media (max-width: 768px) {
+  .pet-action-box {
+    padding: 10px;
+  }
+
+  .pet-merge-row {
+    gap: 6px;
+  }
+
+  .pet-control-label,
+  .pet-first-red-field > span {
+    font-size: 13px;
+  }
+
+  .pet-quality-select {
+    width: 72px;
+    flex-basis: 72px;
+  }
+
+  .pet-merge-row > :deep(.n-button) {
+    min-width: 0;
+    flex: 1 1 auto;
+    padding: 0 8px;
+  }
+
+  .pet-first-red-box {
+    grid-template-columns: minmax(0, 1fr) 84px;
+    gap: 10px;
+  }
+
+  .pet-first-red-field {
+    gap: 6px;
+  }
+
+  .pet-first-red-field :deep(.n-input-number) {
+    width: 82px;
+    flex-basis: 82px;
+  }
+
+  .pet-first-red-button {
+    width: 84px;
+    min-height: 66px;
+    padding: 0 6px;
+  }
+
+  .pet-first-red-hint {
+    font-size: 12px;
+    line-height: 1.55;
+  }
+
   :deep(.war-guess-modal .n-card-header),
   :deep(.war-guess-modal .n-card__content) {
     padding-right: 14px;
@@ -6366,6 +6872,24 @@ const stopBatch = () => {
 
   .batch-function-tabs :deep(.n-tabs-nav) {
     display: none;
+  }
+
+  .camp-controls {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .camp-controls > :deep(.n-button) {
+    width: 100%;
+  }
+
+  .camp-independent-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .camp-independent-actions :deep(.n-button) {
+    width: 100%;
+    min-width: 0;
   }
 
   .batch-daily-tasks {

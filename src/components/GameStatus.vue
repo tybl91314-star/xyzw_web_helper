@@ -771,8 +771,11 @@ onUnmounted(() => {
 }
 
 .game-status-container.club-mode {
+  grid-template-columns: minmax(0, 1fr);
+  max-width: 100% !important;
+
   @media (min-width: 1400px) {
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: minmax(0, 1fr);
     max-width: 100% !important;
   }
 }
@@ -997,6 +1000,11 @@ onUnmounted(() => {
     grid-template-columns: minmax(0, 1fr);
     padding: var(--spacing-sm);
     overflow-x: hidden;
+  }
+
+  .game-status-container.club-mode {
+    padding-right: 4px;
+    padding-left: 4px;
   }
 
   .game-status-container > *,
