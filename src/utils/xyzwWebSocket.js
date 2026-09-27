@@ -353,6 +353,8 @@ export function registerDefaultCommands(reg) {
     .register("book_upgradeartifact")
     // 图鉴一键点亮：club=阵营1~4（英雄图鉴），isArtifact=true（鱼灵），isSkin=true（皮肤）
     .register("book_batchupgrade", { club: 0, isArtifact: false, isSkin: false })
+    // 消耗活动道具投放：{"itemNum":N}，服务器按当前活动道具结算（2026-09-27 抓包）
+    .register("autumn_useitem", { itemNum: 1 })
     .register("book_claimpointreward")
 
     // 排名相关

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AI之王一键消耗助手
 // @namespace    http://tampermonkey.net/
-// @version      1.3.4
+// @version      1.3.5
 // @description  消耗活动一键执行：招募令招募、黄金鱼竿高级捕获、开启宝箱（可选种类）。实时显示活动任务当前进度与下一档要求（如 30/80），目标设置为累计任务进度，自动补差额。
 // @author       xyzw_web_helper 参考
 // @match        *://*/*
@@ -948,18 +948,33 @@
         cur = Math.max(taskCurrent(id), cur);
       }
       const n = Math.min(batchCfg, target - cur, stock);
-      const ok = await callWithLimitRetry(() => doCall(n), TASK_NAMES[id]);
-      if (!ok) break;
-      log(`${TASK_NAMES[id]} ${n} ${TASK_UNITS[id] || '次'} ✓（还差 ${Math.max(0, target - cur - n)}）`);
-      batches++;
-      await sleepCancellable(batchDelayMs());
-      // 刷新降频：每3批才刷一次服务器进度（招募/捕获每单位恰好+1进度，本地估算足够准），
-      // 降低 activity_get 请求频率避免 400340 限流；刷新失败时本地进度不回退
-      if (batches % 3 === 0) {
-        await refreshAll();
-        cur = Math.max(taskCurrent(id), cur + n);
+      if (n < batchCfg) {
+        // 尾数不足一批：协议只接受单发(1)或整批(10)，差几个就单发几次
+        // （如差 6 次招募 = 单招 6 次，避免 recruitNumber:6 这类非法数量被服务器拒绝）
+        let stopTask = false;
+        for (let i = 0; i < n && state.running && !state.abort && cur < target; i++) {
+          if (stockFn() <= 0) { log(`${stockName}已用完`, 'warn'); stopTask = true; break; }
+          const okSingle = await callWithLimitRetry(() => doCall(1), TASK_NAMES[id]);
+          if (!okSingle) { stopTask = true; break; }
+          log(`${TASK_NAMES[id]} 单发 1 ${TASK_UNITS[id] || '次'} ✓（还差 ${Math.max(0, target - cur - 1)}）`);
+          await sleepCancellable(batchDelayMs());
+          cur = Math.max(taskCurrent(id), cur + 1);
+        }
+        if (stopTask) break;
       } else {
-        cur = cur + n;
+        const ok = await callWithLimitRetry(() => doCall(n), TASK_NAMES[id]);
+        if (!ok) break;
+        log(`${TASK_NAMES[id]} ${n} ${TASK_UNITS[id] || '次'} ✓（还差 ${Math.max(0, target - cur - n)}）`);
+        batches++;
+        await sleepCancellable(batchDelayMs());
+        // 刷新降频：每3批才刷一次服务器进度（招募/捕获每单位恰好+1进度，本地估算足够准），
+        // 降低 activity_get 请求频率避免 400340 限流；刷新失败时本地进度不回退
+        if (batches % 3 === 0) {
+          await refreshAll();
+          cur = Math.max(taskCurrent(id), cur + n);
+        } else {
+          cur = cur + n;
+        }
       }
     }
     await finalRefreshProgress();
@@ -1148,11 +1163,21 @@
     log('====== 一键执行开始 ======');
     try {
       await refreshAll();
-      await runRecruit();
-      if (state.running && !state.abort) await runCapture();
-      else if (state.abort) log('已中止：捕获跳过', 'warn');
-      if (state.running && !state.abort) await runBox();
-      else if (state.abort) log('已中止：宝箱跳过', 'warn');
+      // 每个任务独立容错：单个任务失败（如限流/协议拒绝）不影响后续任务
+      const steps = [
+        ['招募', runRecruit],
+        ['高级捕获', runCapture],
+        ['宝箱积分', runBox],
+      ];
+      for (const [name, fn] of steps) {
+        if (!state.running || state.abort) break;
+        try {
+          await fn();
+        } catch (e) {
+          log(`${name}执行失败：${e.message}`, 'err');
+          log('继续执行后续任务…', 'warn');
+        }
+      }
       await claimAllBounty(); // 领取所有已达档位的悬赏奖励
       await refreshAll();
       autoSyncTargets(); // 目标自动滚动到下一档

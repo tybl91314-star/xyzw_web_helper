@@ -284,7 +284,7 @@
             animated
           >
                         <n-tab-pane name="daily" tab="日常">
-              <n-space>
+              <div class="batch-task-grid">
 <n-button
                   size="small"
                   @click="batchAddHangUpTime"
@@ -352,10 +352,10 @@
                 >
                     灯神扫荡
                 </n-button>
-              </n-space>
+              </div>
             </n-tab-pane>
             <n-tab-pane name="weekly" tab="周常">
-              <n-space>
+              <div class="batch-task-grid">
 <n-button
                   size="small"
                   @click="activity_claimweeklyfree"
@@ -384,7 +384,45 @@
                 >
                     盐锭买皮肤币
                 </n-button>
-              </n-space>
+              </div>
+            </n-tab-pane>
+            <n-tab-pane name="monthly" tab="月度">
+              <div class="batch-task-grid">
+                <n-button
+                  size="small"
+                  @click="batchTopUpFish"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                >
+                  一键钓鱼补齐
+                </n-button>
+                <n-button
+                  size="small"
+                  @click="batchTopUpArena"
+                  :disabled="
+                    isRunning ||
+                    selectedTokens.length === 0 ||
+                    !isarenaActivityOpen
+                  "
+                >
+                  一键竞技场补齐
+                </n-button>
+                <n-button
+                  size="small"
+                  @click="openWarGuessModal"
+                  :disabled="
+                    isRunning ||
+                    selectedTokens.length === 0 ||
+                    !isWarGuessActivityOpen
+                  "
+                  :title="
+                    isWarGuessActivityOpen
+                      ? '仅支持手动执行'
+                      : warGuessActivityTip
+                  "
+                >
+                  月赛助威
+                </n-button>
+              </div>
             </n-tab-pane>
             <n-tab-pane name="dungeon" tab="副本">
               <div class="dungeon-task-grid">
@@ -424,6 +462,41 @@
                 >
                     换皮闯关
                 </n-button>
+                <div class="weird-tower-inline">
+                  <n-input-number
+                    v-model:value="weirdTowerMaxClimb"
+                    class="weird-tower-count-input"
+                    size="small"
+                    :min="1"
+                    :precision="0"
+                    :show-button="false"
+                    placeholder="次数"
+                    :disabled="isRunning"
+                  />
+                  <span class="weird-tower-count-unit">次</span>
+                  <n-button
+                    size="small"
+                    @click="climbWeirdTower"
+                    :disabled="
+                      isRunning ||
+                      selectedTokens.length === 0 ||
+                      !isWeirdTowerActivityOpen
+                    "
+                  >
+                    一键爬怪异塔
+                  </n-button>
+                </div>
+                <n-button
+                  size="small"
+                  @click="batchWeirdTowerItemMerge"
+                  :disabled="
+                    isRunning ||
+                    selectedTokens.length === 0 ||
+                    !isWeirdTowerMergeAvailable
+                  "
+                >
+                  一键怪异塔道具合成
+                </n-button>
 <n-button
                   size="small"
                   @click="batchMatchAppointment"
@@ -462,7 +535,7 @@
               </div>
             </n-tab-pane>
             <n-tab-pane name="resourceUse" tab="资源使用">
-              <n-space>
+              <div class="batch-task-grid">
 <n-button
                   size="small"
                   @click="openHelperModal('box')"
@@ -498,10 +571,38 @@
                 >
                     批量招募
                 </n-button>
-              </n-space>
+<div class="invest-inline">
+                  <n-input-number
+                    v-model:value="helperSettings.investCount"
+                    class="invest-count-input"
+                    size="small"
+                    :min="1"
+                    :max="3000"
+                    :precision="0"
+                    :show-button="false"
+                    :disabled="isRunning"
+                  />
+                  <n-button
+                    size="small"
+                    @click="helperSettings.investCount = 3000"
+                    :disabled="isRunning"
+                    title="设为最大（3000，实际按各账号背包数量与3000取小）"
+                  >
+                    最大
+                  </n-button>
+                  <n-button
+                    size="small"
+                    @click="batchActInvest"
+                    :disabled="isRunning || selectedTokens.length === 0"
+                    title="消耗活动道具投放（上限3000）"
+                  >
+                    消耗道具投放
+                  </n-button>
+                </div>
+              </div>
             </n-tab-pane>
             <n-tab-pane name="resourceClaim" tab="资源领取">
-              <n-space>
+              <div class="batch-task-grid">
 <n-button
                   size="small"
                   @click="batchHeroUpgrade"
@@ -558,7 +659,21 @@
                 >
                     十殿罗盘奖励领取
                 </n-button>
-              </n-space>
+<n-button
+                  size="small"
+                  @click="batchLegacyClaim"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                >
+                    批量功法残卷领取
+                </n-button>
+<n-button
+                  size="small"
+                  @click="showLegacyGiftModal = true"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                >
+                    批量功法残卷赠送
+                </n-button>
+              </div>
             </n-tab-pane>
 <n-tab-pane name="pet" tab="宠物">
               <div class="pet-action-box pet-merge-box">
@@ -633,61 +748,6 @@
                   处理当前上阵宠物：已有红色词条直接退出；否则升级至50级，每轮精炼达到设定总次数仍未出红则重生后重试（总次数包含前6次开槽）。
                 </div>
               </div>
-            </n-tab-pane>
-<n-tab-pane name="weirdTower" tab="怪异塔">
-              <n-space>
-                <n-input-number
-                  v-model:value="weirdTowerMaxClimb"
-                  class="weird-tower-count-input"
-                  size="small"
-                  :min="1"
-                  :precision="0"
-                  :show-button="false"
-                  placeholder="次数"
-                  :disabled="isRunning"
-                />
-                <span class="weird-tower-count-unit">次</span>
-                <n-button
-                  size="small"
-                  @click="climbWeirdTower"
-                  :disabled="
-                    isRunning ||
-                    selectedTokens.length === 0 ||
-                    !isWeirdTowerActivityOpen
-                  "
-                >
-                  一键爬怪异塔
-                </n-button>
-                <n-button
-                  size="small"
-                  @click="batchWeirdTowerItemMerge"
-                  :disabled="
-                    isRunning ||
-                    selectedTokens.length === 0 ||
-                    !isWeirdTowerMergeAvailable
-                  "
-                >
-                  一键怪异塔道具合成
-                </n-button>
-              </n-space>
-            </n-tab-pane>
-<n-tab-pane name="legacy" tab="功法">
-              <n-space>
-                <n-button
-                  size="small"
-                  @click="batchLegacyClaim"
-                  :disabled="isRunning || selectedTokens.length === 0"
-                >
-                  批量功法残卷领取
-                </n-button>
-                <n-button
-                  size="small"
-                  @click="showLegacyGiftModal = true"
-                  :disabled="isRunning || selectedTokens.length === 0"
-                >
-                  批量功法残卷赠送
-                </n-button>
-              </n-space>
             </n-tab-pane>
 <n-tab-pane name="camp" tab="营地">
               <div class="camp-normal-attack-box">
@@ -776,44 +836,6 @@
               <div class="camp-tip">
                 玩家目标攻打：同俱乐部按当前装备红淬从低到高排队，不同俱乐部并行；只切磋当前符合所选难度的目标，达到胜率阈值后攻打。空投、声望任务和篝火抽奖均不使用上方设置，账号可并行执行。
               </div>
-            </n-tab-pane>
-<n-tab-pane name="monthly" tab="月度">
-              <n-space>
-                <n-button
-                  size="small"
-                  @click="batchTopUpFish"
-                  :disabled="isRunning || selectedTokens.length === 0"
-                >
-                  一键钓鱼补齐
-                </n-button>
-                <n-button
-                  size="small"
-                  @click="batchTopUpArena"
-                  :disabled="
-                    isRunning ||
-                    selectedTokens.length === 0 ||
-                    !isarenaActivityOpen
-                  "
-                >
-                  一键竞技场补齐
-                </n-button>
-                <n-button
-                  size="small"
-                  @click="openWarGuessModal"
-                  :disabled="
-                    isRunning ||
-                    selectedTokens.length === 0 ||
-                    !isWarGuessActivityOpen
-                  "
-                  :title="
-                    isWarGuessActivityOpen
-                      ? '仅支持手动执行'
-                      : warGuessActivityTip
-                  "
-                >
-                  月赛助威
-                </n-button>
-              </n-space>
             </n-tab-pane>
           </n-tabs>
         </n-card>
@@ -2721,14 +2743,12 @@ const activeBatchFunctionTab = ref("daily");
 const batchFunctionTabs = [
   { value: "daily", label: "日常" },
   { value: "weekly", label: "周常" },
+  { value: "monthly", label: "月度" },
   { value: "dungeon", label: "副本" },
   { value: "resourceUse", label: "资源使用" },
   { value: "resourceClaim", label: "资源领取" },
   { value: "pet", label: "宠物" },
-  { value: "weirdTower", label: "怪异塔" },
-  { value: "legacy", label: "功法" },
   { value: "camp", label: "营地" },
-  { value: "monthly", label: "月度" },
 ];
 
 const savedCampAttackSettings = localStorage.getItem("campAttackSettings");
@@ -3215,6 +3235,7 @@ const helperSettings = reactive({
   fishType: 1,
   count: 100,
   targetPoints: 1000,
+  investCount: 2,
 });
 
 const helperModalTitle = computed(() => {
@@ -3406,6 +3427,7 @@ const taskGroupDefinitions = [
       "batchClaimBoxPointReward",
       "batchFish",
       "batchRecruit",
+      "batchActInvest",
       "batchHeroUpgrade",
       "batchFishSpiritUpgrade",
       "batchBookUpgrade",
@@ -5686,6 +5708,7 @@ const {
   batchClaimBoxPointReward,
   batchFish,
   batchRecruit,
+  batchActInvest,
   batchHeroUpgrade,
   batchFishSpiritUpgrade,
   batchBookUpgrade,
@@ -6278,6 +6301,46 @@ const stopBatch = () => {
 .dungeon-task-grid > :deep(.n-button),
 .dungeon-task-grid > :deep(.n-popselect) {
   width: 100%;
+  min-width: 0;
+}
+
+.batch-task-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.batch-task-grid > :deep(.n-button) {
+  width: 100%;
+  min-width: 0;
+}
+
+.weird-tower-inline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.weird-tower-inline > :deep(.n-button) {
+  flex: 1;
+  min-width: 0;
+}
+
+.invest-inline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.invest-count-input {
+  width: 64px;
+  flex-shrink: 0;
+}
+
+.invest-inline > :deep(.n-button) {
+  flex: 1;
   min-width: 0;
 }
 

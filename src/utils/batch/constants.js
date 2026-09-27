@@ -46,6 +46,7 @@ export const availableTasks = [
   { label: "领取宝箱积分", value: "batchClaimBoxPointReward" },
   { label: "批量钓鱼", value: "batchFish" },
   { label: "批量招募", value: "batchRecruit" },
+  { label: "消耗活动道具投放", value: "batchActInvest" },
   { label: "一键英雄升星", value: "batchHeroUpgrade" },
   { label: "一键鱼灵升星", value: "batchFishSpiritUpgrade" },
   { label: "一键图鉴升星", value: "batchBookUpgrade" },

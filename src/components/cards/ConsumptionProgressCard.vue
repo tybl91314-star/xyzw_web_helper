@@ -403,12 +403,16 @@ const rewardConfigs = {
 
 // 消耗活动的ID (仅作参考，实际逻辑会自动查找)
 const ACTIVITY_ID = 2512261;
+// 本期消耗活动道具ID（每期连续：投放=5286、普通=5287、黄金=5288；上期为5261/5262，每期活动在此更新）
+const ACT_ITEM_INVEST = 5286;
+const ACT_ITEM_COMMON = 5287;
+const ACT_ITEM_GOLD = 5288;
 const roleInfo = computed(() => tokenStore.gameData?.roleInfo || null);
 const ActivityItem = computed(
-  () => roleInfo.value?.role?.items?.[5261]?.quantity || 0,
+  () => roleInfo.value?.role?.items?.[ACT_ITEM_COMMON]?.quantity || 0,
 );
 const ActivityGoldItem = computed(
-  () => roleInfo.value?.role?.items?.[5262]?.quantity || 0,
+  () => roleInfo.value?.role?.items?.[ACT_ITEM_GOLD]?.quantity || 0,
 );
 const commonActivityInfo = computed(() => {
   const data = tokenStore.gameData?.commonActivityInfo;
@@ -439,7 +443,7 @@ const OpenActivityItem = async () => {
   state.value.isRunning = true;
   message.info("道具开启中");
   await tokenStore.sendMessageWithPromise(tokenId, "item_openpack", {
-    itemId: 5261,
+    itemId: ACT_ITEM_COMMON,
     index: 0,
     number: Activitynumber.value,
   });

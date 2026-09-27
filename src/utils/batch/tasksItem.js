@@ -24,8 +24,19 @@ const heroStarCost = (star) =>
 const HERO_MAX_STAR = 30;
 
 /**
+ * 消耗活动道具投放配置（每期消耗活动只改这里）。
+ * 例：中秋揽月活动的「添蜜烛」。活动名每期不同但机制一致，道具ID/协议命令可能变化，
+ * 用「投放使用协议监控」脚本在游戏里点一次「使用」抓包后填入。
+ */
+const ACT_INVEST = {
+  itemId: 5286, // 投放道具ID：本期(autumn)活动道具（上期为5261普通/5262黄金，每期活动如不同在此修改）
+  cmd: "autumn_useitem", // 投放协议命令（2026-09-27 抓包确认）
+  paramsFn: (num) => ({ itemNum: num }), // 抓包格式 {"itemNum":1}
+};
+
+/**
  * 开箱、钓鱼、招募类任务
- * 包含: batchOpenBox, batchClaimBoxPointReward, batchFish, batchRecruit
+ * 包含: batchOpenBox, batchClaimBoxPointReward, batchFish, batchRecruit, batchActInvest
  */
 
 /**
@@ -1669,6 +1680,186 @@ export function createTasksItem(deps) {
     message.success("批量招募结束");
   };
 
+  const batchActInvest = async () => {
+    if (selectedTokens.value.length === 0) return;
+
+    if (!ACT_INVEST.cmd) {
+      addLog({
+        time: new Date().toLocaleTimeString(),
+        message:
+          "消耗活动道具投放：协议未配置，请先用「投放使用协议监控」脚本抓包并填入 tasksItem.js 的 ACT_INVEST 常量",
+        type: "error",
+      });
+      message.error("投放功能未配置，见执行日志");
+      return;
+    }
+
+    isRunning.value = true;
+    shouldStop.value = false;
+
+    const totalCount = helperSettings.investCount;
+
+    selectedTokens.value.forEach((id) => {
+      tokenStatus.value[id] = "waiting";
+    });
+
+    const taskPromises = selectedTokens.value.map(async (tokenId) => {
+      if (shouldStop.value) return;
+
+      tokenStatus.value[tokenId] = "running";
+      const token = tokens.value.find((t) => t.id === tokenId);
+
+      try {
+        addLog({
+          time: new Date().toLocaleTimeString(),
+          message: `=== 开始消耗活动道具投放: ${token.name} ===`,
+          type: "info",
+        });
+        addLog({
+          time: new Date().toLocaleTimeString(),
+          message: `${token.name} 投放数量: ${totalCount}（协议: ${ACT_INVEST.cmd}，道具ID:${ACT_INVEST.itemId}）`,
+          type: "info",
+        });
+
+        await ensureConnection(tokenId);
+
+        // 拉取最新背包并统计道具持有量（兼容 role.items 与 roleInfo.role.items 层级）
+        const roleRes = await tokenStore.sendMessageWithPromise(
+          tokenId,
+          "role_getroleinfo",
+          {},
+          5000,
+        );
+        const items =
+          roleRes?.role?.items ??
+          roleRes?.roleInfo?.role?.items ??
+          roleRes?.roleInfo?.items ??
+          roleRes?.items ??
+          null;
+        const countItem = (itemId) => {
+          if (!itemId) return null;
+          if (!items) return null;
+          if (Array.isArray(items)) {
+            const hit = items.find(
+              (it) => Number(it?.id ?? it?.itemId) === Number(itemId),
+            );
+            if (!hit) return 0;
+            return Number(hit.num ?? hit.count ?? hit.quantity ?? 0);
+          }
+          if (typeof items === "object") {
+            const hit = items[itemId] ?? items[String(itemId)];
+            if (hit == null) return 0;
+            if (typeof hit === "object")
+              return Number(hit.num ?? hit.count ?? hit.quantity ?? 0);
+            return Number(hit) || 0;
+          }
+          return null;
+        };
+
+        // 库存校验：实际投放 = min(输入数量, 背包持有量, 3000)
+        const owned = countItem(ACT_INVEST.itemId);
+        if (owned != null) {
+          addLog({
+            time: new Date().toLocaleTimeString(),
+            message: `${token.name} 背包持有道具(ID:${ACT_INVEST.itemId}) ${owned} 个`,
+            type: "info",
+          });
+        }
+        // ID 配置可能不对（查到 0 个）：dump 背包清单辅助定位真实道具ID
+        if (owned != null && owned <= 0 && items) {
+          let entries = [];
+          if (Array.isArray(items)) {
+            entries = items.map((it) => [
+              Number(it?.id ?? it?.itemId),
+              Number(it?.num ?? it?.count ?? it?.quantity ?? 0),
+            ]);
+          } else if (typeof items === "object") {
+            entries = Object.entries(items).map(([id, val]) => [
+              Number(id),
+              Number(
+                typeof val === "object"
+                  ? (val?.num ?? val?.count ?? val?.quantity ?? 0)
+                  : val,
+              ) || 0,
+            ]);
+          }
+          const list = entries
+            .filter(([id, num]) => Number.isFinite(id) && id > 0 && num > 0)
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 60)
+            .map(([id, num]) => `${id}:${num}`)
+            .join("，");
+          if (list) {
+            addLog({
+              time: new Date().toLocaleTimeString(),
+              message: `${token.name} 背包道具清单（数量降序，找投放道具的真实ID）: ${list}`,
+              type: "warning",
+            });
+          }
+        }
+        const useCount =
+          owned != null && owned >= 0
+            ? Math.min(totalCount, owned, 3000)
+            : Math.min(totalCount, 3000);
+        if (useCount <= 0) {
+          addLog({
+            time: new Date().toLocaleTimeString(),
+            message: `${token.name} 没有投放道具（ID:${ACT_INVEST.itemId}），跳过`,
+            type: "warning",
+          });
+        } else {
+          if (useCount < totalCount) {
+            addLog({
+              time: new Date().toLocaleTimeString(),
+              message: `${token.name} 背包数量不足，实际投放 ${useCount}`,
+              type: "warning",
+            });
+          }
+          await tokenStore.sendMessageWithPromise(
+            tokenId,
+            ACT_INVEST.cmd,
+            ACT_INVEST.paramsFn(useCount),
+            5000,
+          );
+          addLog({
+            time: new Date().toLocaleTimeString(),
+            message: `${token.name} 投放 ${useCount} 个 ✓`,
+            type: "success",
+          });
+        }
+
+        tokenStatus.value[tokenId] = "completed";
+        addLog({
+          time: new Date().toLocaleTimeString(),
+          message: `=== ${token.name} 投放完成 ===`,
+          type: "success",
+        });
+      } catch (error) {
+        console.error(error);
+        tokenStatus.value[tokenId] = "failed";
+        addLog({
+          time: new Date().toLocaleTimeString(),
+          message: `投放失败: ${error.message}`,
+          type: "error",
+        });
+      } finally {
+        tokenStore.closeWebSocketConnection(tokenId);
+        releaseConnectionSlot();
+        addLog({
+          time: new Date().toLocaleTimeString(),
+          message: `${token.name} 连接已关闭  (队列: ${connectionQueue.active}/${batchSettings.maxActive})`,
+          type: "info",
+        });
+      }
+    });
+
+    await Promise.all(taskPromises);
+
+    isRunning.value = false;
+    currentRunningTokenId.value = null;
+    message.success("消耗活动道具投放结束");
+  };
+
   const batchOpenBoxByPoints = async (isScheduledTask = false) => {
     if (selectedTokens.value.length === 0) return;
 
@@ -1939,6 +2130,7 @@ export function createTasksItem(deps) {
     batchClaimBoxPointReward,
     batchFish,
     batchRecruit,
+    batchActInvest,
     batchHeroUpgrade,
     batchFishSpiritUpgrade,
     batchBookUpgrade,

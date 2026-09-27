@@ -593,10 +593,22 @@ async function runTask(taskId, { stockId, stockName, unit, batch, cmd, paramsFn,
       // 接近目标（招募/捕获：差≤30）：每批前刷新服务器实时进度
       if (target - cur(taskId) <= NEAR[taskId]) await refreshActivity(true);
       const n = Math.min(batch, target - cur(taskId), stock);
-      await callCmd(cmd, paramsFn(n), TASK_NAMES[taskId]);
-      localTask[taskId] = cur(taskId) + step(n);
-      log(`${TASK_NAMES[taskId]} ${n} ${unit} ✓（还差 ${fmt(Math.max(0, target - cur(taskId)))}）`);
-      await sleep(Math.max(0, Number(targets.interval) || 0) * 1000);
+      if (n < batch) {
+        // 尾数不足一批：协议只接受单发(1)或整批(10)，差几个就单发几次
+        // （如差 6 次招募 = 单招 6 次，避免 recruitNumber:6 这类非法数量被服务器拒绝）
+        for (let i = 0; i < n && !abort.value && cur(taskId) < target; i++) {
+          if (itemCount(stockId) <= 0) { log(`${stockName}已用完`, "warn"); return; }
+          await callCmd(cmd, paramsFn(1), TASK_NAMES[taskId]);
+          localTask[taskId] = cur(taskId) + step(1);
+          log(`${TASK_NAMES[taskId]} 单发 1 ${unit} ✓（还差 ${fmt(Math.max(0, target - cur(taskId)))}）`);
+          await sleep(Math.max(0, Number(targets.interval) || 0) * 1000);
+        }
+      } else {
+        await callCmd(cmd, paramsFn(n), TASK_NAMES[taskId]);
+        localTask[taskId] = cur(taskId) + step(n);
+        log(`${TASK_NAMES[taskId]} ${n} ${unit} ✓（还差 ${fmt(Math.max(0, target - cur(taskId)))}）`);
+        await sleep(Math.max(0, Number(targets.interval) || 0) * 1000);
+      }
       // 每 3 批刷新一次进度（降低请求频率防 400340）
       if (guard % 3 === 0) await refreshActivity(true);
     }
@@ -770,15 +782,35 @@ async function runAll() {
   abort.value = false;
   try {
     log("====== 全部执行开始 ======");
-    await runTask(TASK.RECRUIT, {
-      stockId: ITEM.RECRUIT_TICKET, stockName: "招募令", unit: "次", batch: BATCH.recruit,
-      cmd: "hero_recruit", paramsFn: (n) => ({ recruitType: 1, recruitNumber: n }), step: (n) => n,
-    });
-    await runTask(TASK.CAPTURE, {
-      stockId: ITEM.ROD_GOLD, stockName: "黄金鱼竿", unit: "次", batch: BATCH.capture,
-      cmd: "artifact_lottery", paramsFn: (n) => ({ type: 2, lotteryNumber: n, newFree: true }), step: (n) => n,
-    });
-    await runBox();
+    // 每个任务独立容错：单个任务失败（如限流/协议拒绝）不影响后续任务
+    const allTasks = [
+      [
+        "招募",
+        () =>
+          runTask(TASK.RECRUIT, {
+            stockId: ITEM.RECRUIT_TICKET, stockName: "招募令", unit: "次", batch: BATCH.recruit,
+            cmd: "hero_recruit", paramsFn: (n) => ({ recruitType: 1, recruitNumber: n }), step: (n) => n,
+          }),
+      ],
+      [
+        "高级捕获",
+        () =>
+          runTask(TASK.CAPTURE, {
+            stockId: ITEM.ROD_GOLD, stockName: "黄金鱼竿", unit: "次", batch: BATCH.capture,
+            cmd: "artifact_lottery", paramsFn: (n) => ({ type: 2, lotteryNumber: n, newFree: true }), step: (n) => n,
+          }),
+      ],
+      ["宝箱积分", () => runBox()],
+    ];
+    for (const [name, fn] of allTasks) {
+      if (abort.value) break;
+      try {
+        await fn();
+      } catch (e) {
+        log(`${name}执行失败：${e.message}`, "err");
+        log(`继续执行后续任务…`, "warn");
+      }
+    }
     await finishFlow("全部执行");
     if (!abort.value) message.success("全部执行完毕");
   } catch (e) {
