@@ -1,7 +1,8 @@
 export const RATE_LIMIT_MESSAGE =
   "触发服务器限流（请求过于频繁），请稍后再试";
 
-const RATE_LIMIT_CODES = new Set([200400, 429]);
+// 400340：服务端"请求过于频繁"，已在消耗助手（ConsumeActivityCard）确认属于限流
+const RATE_LIMIT_CODES = new Set([200400, 400340, 429]);
 const RATE_LIMIT_HINT_PATTERN =
   /(?:操作太快|操作过快|请求过于频繁|请求太频繁|too many requests|rate[ _-]?limit(?:ed|ing)?)/i;
 

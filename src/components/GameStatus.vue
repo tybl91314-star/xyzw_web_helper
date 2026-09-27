@@ -164,6 +164,9 @@
     <!-- 换皮闯关 -->
     <SkinChallengeCard v-show="activeSection === 'activity'" />
 
+    <!-- 消耗活动助手（招募/捕获/宝箱一键执行 + 悬赏自动领取） -->
+    <ConsumeActivityCard v-show="activeSection === 'activity'" />
+
     <!-- 盐场分组（包含盐场、周战绩、月战绩） -->
     <div class="salt-field-group" v-if="activeSection === 'saltFieldGroup'">
       <div class="sub-nav mobile-section-nav salt-section-nav">
@@ -319,6 +322,7 @@ import FightHelperCard from "./cards/FightHelperCard.vue";
 import DreamHelperCard from "./cards/DreamHelperCard.vue";
 import HeroUpgradeCard from "./cards/HeroUpgradeCard.vue";
 import ConsumptionProgressCard from "./cards/ConsumptionProgressCard.vue";
+import ConsumeActivityCard from "./cards/ConsumeActivityCard.vue";
 import RefineHelperCard from "./cards/RefineHelperCard.vue";
 import TowerStatus from "./Tower/TowerStatus.vue";
 import WeirdTowerStatus from "./Tower/WeirdTowerStatus.vue";

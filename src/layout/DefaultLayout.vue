@@ -113,18 +113,107 @@ import {
 
 import { useRouter } from 'vue-router'
 import { useMessage } from 'naive-ui'
+import { computed, h, ref } from 'vue'
 import { isNowInLegionWarTime } from '@/utils/clubBattleUtils'
 
 const tokenStore = useTokenStore();
 const router = useRouter();
 const message = useMessage();
 
-const userMenuOptions = [
+// ===================== 角色切换菜单 =====================
+// 角色列表 > 10 个时先按 Token 分组（分组维护）分类，选择分类后再列该分类下的角色（离开子菜单即返回分类）
+const ROLE_MENU_THRESHOLD = 10;
+const UNGROUPED_ID = "__ungrouped__";
+
+const roleMenuOptions = computed(() => {
+  const tokens = tokenStore.gameTokens || [];
+  const roleItem = (t) => ({
+    label: `${t.name || "未命名"}`,
+    key: `role:${t.id}`,
+    icon: t.avatar
+      ? () => h("img", { src: t.avatar, style: "width:20px;height:20px;border-radius:50%;object-fit:cover" })
+      : undefined,
+  });
+  if (tokens.length <= ROLE_MENU_THRESHOLD) {
+    return tokens.map(roleItem);
+  }
+  // 按 Token 分组分类（与 Token管理页「分组维护」一致；未入任何分组的归入「未分组」）
+  const groups = (tokenStore.tokenGroups || [])
+    .slice()
+    .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
+  const assigned = new Set(groups.flatMap((g) => g.tokenIds || []));
+  const opts = [];
+  for (const g of groups) {
+    const members = (g.tokenIds || [])
+      .map((id) => tokens.find((t) => t.id === id))
+      .filter(Boolean);
+    if (!members.length) continue;
+    opts.push({ type: "divider", key: `div:${g.id}` });
+    opts.push({
+      label: g.name || "未命名分组",
+      key: `cat:${g.id}`,
+      icon: g.color
+        ? () => h("span", { style: `display:inline-block;width:8px;height:8px;border-radius:50%;background:${g.color}` })
+        : undefined,
+      children: members.map(roleItem),
+    });
+  }
+  const ungrouped = tokens.filter((t) => !assigned.has(t.id));
+  if (ungrouped.length) {
+    opts.push({ type: "divider", key: "div:ungrouped" });
+    opts.push({
+      label: `未分组（${ungrouped.length}个）`,
+      key: "cat:ungrouped",
+      children: ungrouped.map(roleItem),
+    });
+  }
+  return opts;
+});
+
+const userMenuOptions = computed(() => [
   {
     label: "重新连接",
     key: "reconnect",
   },
-];
+  {
+    label: "切换角色",
+    key: "switchRole",
+    children: roleMenuOptions.value.length
+      ? roleMenuOptions.value
+      : [{ label: "暂无其他Token", key: "no-role", disabled: true }],
+  },
+]);
+
+// 切换角色：与当前相同 = 重新连接（先断开再连，selectToken 对已连接的会提前返回，必须先断）；不同 = 断开当前、连接所选
+const switchToRole = async (tokenId) => {
+  const curId = selectedTokenId.value || tokenStore.selectedToken?.id;
+  if (!tokenId) {
+    message.warning("请先选择Token");
+    return;
+  }
+  const isSame = tokenId === curId;
+  const loading = message.loading(isSame ? "正在重新连接..." : "正在切换角色...", {
+    duration: 0,
+  });
+  try {
+    // 同角色也要先断开：selectToken 对 isConnected 的连接会直接返回，不先断就等于没重连
+    if (curId) {
+      try {
+        await tokenStore.closeWebSocketConnectionAsync(curId);
+      } catch (e) { /* 旧连接关闭失败不阻断切换 */ }
+    }
+    tokenStore.selectToken(tokenId, true);
+    message.success(isSame ? "已重新连接" : "已切换角色");
+  } catch (error) {
+    console.error("切换角色失败:", error);
+    message.error("操作失败，请稍后重试");
+  } finally {
+    // 延迟销毁：同步完成时 destroy 可能在 toast 渲染前被调用而失效（naive-ui 同帧创建+销毁会残留）
+    setTimeout(() => {
+      try { loading.destroy(); } catch (e) { /* ignore */ }
+    }, 100);
+  }
+};
 
 // 方法
 const handleUserAction = async (key) => {
@@ -148,8 +237,17 @@ const handleUserAction = async (key) => {
         console.error("重新连接失败:", error);
         message.error("重新连接失败，请稍后重试");
       } finally {
-        reconnecting.destroy();
+        setTimeout(() => {
+          try { reconnecting.destroy(); } catch (e) { /* ignore */ }
+        }, 100);
       }
+      break;
+    }
+    default: {
+      if (String(key).startsWith("role:")) {
+        await switchToRole(String(key).slice(5));
+      }
+      // cat: 开头的是分类节点，展开子菜单选择即可；点击分类本身不动作
       break;
     }
   }

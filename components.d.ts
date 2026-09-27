@@ -36,6 +36,7 @@ declare module 'vue' {
     ClubMonthBattleRecords: typeof import('./src/components/Club/ClubMonthBattleRecords.vue')['default']
     ClubWarrank: typeof import('./src/components/Club/ClubWarrank.vue')['default']
     ClubWeirdTowerInfo: typeof import('./src/components/Club/ClubWeirdTowerInfo.vue')['default']
+    ConsumeActivityCard: typeof import('./src/components/cards/ConsumeActivityCard.vue')['default']
     ConsumptionProgressCard: typeof import('./src/components/cards/ConsumptionProgressCard.vue')['default']
     DailyTaskCard: typeof import('./src/components/Daily/DailyTaskCard.vue')['default']
     DailyTaskStatus: typeof import('./src/components/Daily/DailyTaskStatus.vue')['default']

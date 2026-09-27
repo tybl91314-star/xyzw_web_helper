@@ -351,6 +351,8 @@ export function registerDefaultCommands(reg) {
     .register("hero_heroupgradestar")
     .register("book_upgrade")
     .register("book_upgradeartifact")
+    // 图鉴一键点亮：club=阵营1~4（英雄图鉴），isArtifact=true（鱼灵），isSkin=true（皮肤）
+    .register("book_batchupgrade", { club: 0, isArtifact: false, isSkin: false })
     .register("book_claimpointreward")
 
     // 排名相关
@@ -366,6 +368,8 @@ export function registerDefaultCommands(reg) {
     .register("dungeon_buymerchant")
     // 活动/任务
     .register("activity_get")
+    // 消耗活动悬赏领取（未注册会导致 build 抛 Unknown cmd：请求超时且发送队列卡死）
+    .register("activity_claimtaskreward", { activityId: 0, missionId: 0 })
     .register("activity_buystoregoods", {
       activityId: 0,
       goodsIndex: 0,
@@ -536,6 +540,7 @@ export class XyzwWebSocketClient {
     this.showMsg = false;
     this.connected = false;
     this.isReconnecting = false; // 重连状态标志
+    this.lastAliveTime = Date.now(); // 最近一次收到服务器消息的时间（死链检测用）
 
     this.promises = Object.create(null);
     this.registry = registerDefaultCommands(
@@ -559,6 +564,7 @@ export class XyzwWebSocketClient {
     this.socket.onopen = () => {
       wsLogger.info("连接成功");
       this.connected = true;
+      this.lastAliveTime = Date.now();
       // 启动心跳机制
       this._setupHeartbeat();
       // 启动消息队列处理
@@ -567,6 +573,8 @@ export class XyzwWebSocketClient {
     };
 
     this.socket.onmessage = (evt) => {
+      // 收到任何服务器消息都刷新存活时间（死链检测依据）
+      this.lastAliveTime = Date.now();
       try {
         let packet;
         if (typeof evt.data === "string") {
@@ -1007,6 +1015,14 @@ export class XyzwWebSocketClient {
     // 设置定期心跳
     this.heartbeatTimer = setInterval(() => {
       if (this.connected && this.socket?.readyState === WebSocket.OPEN) {
+        // 死链检测：超过3个心跳周期没收到服务器任何消息（close 事件不会触发的静默断连，
+        // 如服务器直接丢弃、NAT 超时、手机息屏断流），判定连接已死，强制重连
+        if (Date.now() - this.lastAliveTime > this.heartbeatInterval * 3) {
+          wsLogger.warn("心跳连续无响应，判定连接已死（静默断连），触发重连");
+          this.lastAliveTime = Date.now(); // 防止重连期间重复触发
+          this.reconnect();
+          return;
+        }
         this.sendHeartbeat();
       } else {
         wsLogger.warn("心跳检查失败: 连接状态异常");

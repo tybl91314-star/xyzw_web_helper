@@ -789,6 +789,13 @@ export const useTokenStore = defineStore("tokens", () => {
       };
 
       wsClient.onDisconnect = async (event) => {
+        // 防竞态：旧连接的 close 事件是异步触发的，可能在新连接创建后才到达，
+        // 若不校验实例会把新连接状态污染成 disconnected（表现为一直「未连接」）
+        const currentConn = wsConnections.value[tokenId];
+        if (!currentConn || currentConn.client !== wsClient) {
+          wsLogger.debug(`忽略旧连接的迟到断开事件 [${tokenId}]`);
+          return;
+        }
         const reason = event.code === 1006 ? "异常断开" : event.reason || "";
         wsLogger.wsDisconnect(tokenId, reason);
         if (wsConnections.value[tokenId]) {
@@ -808,6 +815,11 @@ export const useTokenStore = defineStore("tokens", () => {
       };
 
       wsClient.onError = (error) => {
+        // 同 onDisconnect：旧连接的迟到错误事件不得污染新连接
+        const currentConn = wsConnections.value[tokenId];
+        if (!currentConn || currentConn.client !== wsClient) {
+          return;
+        }
         wsLogger.wsError(tokenId, error);
         if (wsConnections.value[tokenId]) {
           wsConnections.value[tokenId].status = "error";

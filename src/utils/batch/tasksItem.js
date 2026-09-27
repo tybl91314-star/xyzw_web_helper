@@ -8,6 +8,22 @@ import { upgradeStarUntilBlocked } from "@/utils/batch/starUpgrade";
 import { isRateLimitError } from "@/utils/serverError";
 
 /**
+ * 英雄升星碎片消耗：按当前星级分段（升到下一星所需碎片数）。
+ * 来源：AI之王"升星配置导出"脚本（游戏内 HeroModule.getHeroStarSpendQuantity(color, star)，
+ * 2026-09-26 导出），实测与 color 无关（color 1~4 全部一致），故只需 star 分段：
+ * star 0~4 → 8；5~9 → 40；10~14 → 80；15~19 → 200；20及以上 → 400。
+ * 另：英雄专属碎片的 itemId = 英雄图鉴ID（导出实测 heroFragmentId === heroId，101~314）。
+ */
+const heroStarCost = (star) =>
+  star < 5 ? 8 : star < 10 ? 40 : star < 15 ? 80 : star < 20 ? 200 : 400;
+
+/**
+ * 英雄星级上限（达到即满星，无需再升）。
+ * 导出消耗表覆盖到 25 星，实测账号存在 27/30 星英雄，上限取 30。
+ */
+const HERO_MAX_STAR = 30;
+
+/**
  * 开箱、钓鱼、招募类任务
  * 包含: batchOpenBox, batchClaimBoxPointReward, batchFish, batchRecruit
  */
@@ -45,26 +61,6 @@ export function createTasksItem(deps) {
 
   const fishNames = { 1: "普通鱼竿", 2: "黄金鱼竿" };
 
-  const heroIds = Object.keys(HERO_DICT).map(Number);
-
-  const getBookUpgradeTargets = async (tokenId) => {
-    const roleInfo = await tokenStore.sendMessageWithPromise(
-      tokenId,
-      "role_getroleinfo",
-      {},
-      5000,
-    );
-    const role = roleInfo?.role || roleInfo || {};
-    const fishIds = Object.keys(role.artifactBooks || {})
-      .map(Number)
-      .filter((id) => Number.isInteger(id) && id > 0);
-
-    return [
-      ...heroIds.map((id) => ({ id, type: "英雄" })),
-      ...fishIds.map((id) => ({ id, type: "鱼灵" })),
-    ];
-  };
-
   /**
    * 批量英雄升星
    */
@@ -93,32 +89,145 @@ export function createTasksItem(deps) {
 
         await ensureConnection(tokenId);
 
+        // 获取该账号实际拥有的英雄实例：role.heroes 以英雄实例ID为 key，
+        // value.heroId 为图鉴类型ID（对应 HERO_DICT）。协议 hero_heroupgradestar 的
+        // heroId 需要实例ID，直接发图鉴字典ID会被服务器以"英雄不存在"拒绝。
+        const roleRes = await tokenStore.sendMessageWithPromise(
+          tokenId,
+          "role_getroleinfo",
+          {},
+          5000,
+        );
+        const roleInfo = roleRes?.roleInfo || roleRes?.role || roleRes || {};
+        const heroesData = roleInfo.heroes || {};
+        const ownedHeroes = Object.entries(heroesData)
+          .filter(([instanceId, h]) => Number(instanceId) > 0 && !h?.createByClient)
+          .map(([instanceId, h]) => ({
+            id: Number(instanceId),
+            typeId: Number(h?.heroId) || 0,
+            name: HERO_DICT[h?.heroId]?.name || `英雄${h?.heroId ?? instanceId}`,
+            star: Number(h?.star) || 0,
+            color: Number(h?.color) || 0,
+            // 实测英雄碎片 itemId = 英雄图鉴ID，heroFragmentId 缺失时直接用 heroId 兜底
+            fragmentId: Number(h?.heroFragmentId) || Number(h?.heroId) || 0,
+          }));
+
+        // 从背包统计物品数量（兼容 数组[{id,num}] 与 map{id:num} 两种结构）
+        const countItem = (itemId) => {
+          if (!itemId) return null;
+          const items = roleInfo.items;
+          if (!items) return null;
+          if (Array.isArray(items)) {
+            const hit = items.find(
+              (it) => Number(it?.id ?? it?.itemId) === Number(itemId),
+            );
+            if (!hit) return 0;
+            return Number(hit.num ?? hit.count ?? hit.quantity ?? 0);
+          }
+          if (typeof items === "object") {
+            const hit = items[itemId] ?? items[String(itemId)];
+            if (hit == null) return 0;
+            if (typeof hit === "object")
+              return Number(hit.num ?? hit.count ?? hit.quantity ?? 0);
+            return Number(hit) || 0;
+          }
+          return null;
+        };
+
+        // 升星预检：消耗按当前星级分段（heroStarCost），碎片 itemId = 英雄ID。
+        // 每次运行本地判断：碎片够升下一星 且 未满星（HERO_MAX_STAR）才发请求；
+        // 背包数据不可用时（owned == null）不做碎片预检，退回探测模式。
+        // 碎片池：同名英雄（同图鉴ID）共享同一份碎片，按 fragmentId 汇总并在升星过程中实时扣减。
+        const fragPool = new Map();
+        for (const hero of ownedHeroes) {
+          if (fragPool.has(hero.fragmentId)) continue;
+          const owned = countItem(hero.fragmentId);
+          if (owned != null) fragPool.set(hero.fragmentId, owned);
+        }
+
+        // 同名英雄可能是红/橙不同将（不同图鉴ID、碎片独立），重名时按品质标注区分
+        // （图鉴ID分段：1xx=红将、2xx=橙将、3xx=紫将）
+        const nameCount = new Map();
+        for (const hero of ownedHeroes)
+          nameCount.set(hero.name, (nameCount.get(hero.name) || 0) + 1);
+        const heroQuality = (typeId) =>
+          typeId < 200 ? "红" : typeId < 300 ? "橙" : "紫";
+        const heroLabel = (hero) =>
+          nameCount.get(hero.name) > 1
+            ? `${hero.name}(${heroQuality(hero.typeId)})`
+            : hero.name;
+
+        // 预检过滤不可升星英雄（满星/无碎片/碎片不足），不输出明细日志
+        const upgradeCandidates = [];
+        for (const hero of ownedHeroes) {
+          if (hero.star >= HERO_MAX_STAR) continue;
+          if (fragPool.has(hero.fragmentId)) {
+            const owned = fragPool.get(hero.fragmentId);
+            if (owned <= 0) continue;
+            const need = heroStarCost(hero.star);
+            if (owned < need) continue;
+          }
+          upgradeCandidates.push(hero);
+        }
+
+        if (upgradeCandidates.length === 0) {
+          addLog({
+            time: new Date().toLocaleTimeString(),
+            message: `${token.name} 没有可升星的英雄，跳过`,
+            type: "info",
+          });
+          tokenStatus.value[tokenId] = "completed";
+          return;
+        }
+        addLog({
+          time: new Date().toLocaleTimeString(),
+          message: `${token.name} 共 ${upgradeCandidates.length} 个英雄待升星`,
+          type: "info",
+        });
+
         let abortRemainingHeroes = false;
-        for (const heroId of heroIds) {
+
+        for (const hero of upgradeCandidates) {
           if (shouldStop.value) break;
 
+          const poolKey = hero.fragmentId;
+          const hasPool = fragPool.has(poolKey);
+          let starNow = hero.star;
           const result = await upgradeStarUntilBlocked({
             shouldStop: () => shouldStop.value,
+            // 每次发送前检查共享碎片池是否还够升下一星（同名同ID英雄共享碎片，
+            // 前面的实例升完后池子减少；不同图鉴ID（红/橙等）碎片独立互不影响）
+            canContinue: () =>
+              starNow < HERO_MAX_STAR &&
+              (!hasPool || fragPool.get(poolKey) >= heroStarCost(starNow)),
             sendUpgrade: () =>
               tokenStore.sendMessageWithPromise(
                 tokenId,
                 "hero_heroupgradestar",
-                { heroId },
+                { heroId: hero.id },
                 5000,
               ),
-            onSuccess: (count) =>
+            onSuccess: (count) => {
+              if (hasPool) {
+                fragPool.set(
+                  poolKey,
+                  fragPool.get(poolKey) - heroStarCost(starNow),
+                );
+              }
+              starNow += 1;
               addLog({
                 time: new Date().toLocaleTimeString(),
-                message: `${token.name} 英雄ID:${heroId} 升星成功 (第${count}次)`,
+                message: `${token.name} ${hero.name}(实例ID:${hero.id}) 升星成功 (第${count}次)`,
                 type: "success",
-              }),
+              });
+            },
             onRetry: (error, retryCount, retryDelay) => {
               const limited = isRateLimitError(error);
               addLog({
                 time: new Date().toLocaleTimeString(),
                 message: limited
-                  ? `${token.name} 英雄ID:${heroId} 触发服务器限流，${retryDelay / 1000}秒后重试 (${retryCount}/2)：${error?.message || error}`
-                  : `${token.name} 英雄ID:${heroId} 请求或连接异常，${retryDelay / 1000}秒后重试 (${retryCount}/2)：${error?.message || error}`,
+                  ? `${token.name} ${hero.name} 触发服务器限流，${retryDelay / 1000}秒后重试 (${retryCount}/1)：${error?.message || error}`
+                  : `${token.name} ${hero.name} 请求或连接异常，${retryDelay / 1000}秒后重试 (${retryCount}/1)：${error?.message || error}`,
                 type: "warning",
               });
             },
@@ -134,10 +243,35 @@ export function createTasksItem(deps) {
             addLog({
               time: new Date().toLocaleTimeString(),
               message: limited
-                ? `${token.name} 连续3次触发服务器限流，已停止该账号后续升星：${result.error?.message || result.error}`
-                : `${token.name} 请求或连接异常连续失败，已停止该账号后续升星：${result.error?.message || result.error}`,
+                ? `${token.name} 英雄升星限流重试后仍失败，已停止该账号后续升星：${result.error?.message || result.error}`
+                : `${token.name} 英雄升星请求或连接异常重试后仍失败，已停止该账号后续升星：${result.error?.message || result.error}`,
               type: "warning",
             });
+          } else if (result.exhausted) {
+            // 本地碎片池不足以升下一星，主动停止，不向服务器发无效请求
+            const left = hasPool ? fragPool.get(poolKey) : "?";
+            addLog({
+              time: new Date().toLocaleTimeString(),
+              message: `${token.name} ${hero.name} 碎片不足主动停止（剩余${left}，升${result.upgraded}次，当前${starNow}星）`,
+              type: "info",
+            });
+          } else if (result.error) {
+            const errText = String(result.error?.message || result.error);
+            if (/服务器错误:\s*20002\b/.test(errText)) {
+              // 20002 = 满星/不可升，正常业务拒绝，提示后继续下一个
+              addLog({
+                time: new Date().toLocaleTimeString(),
+                message: `${token.name} ${heroLabel(hero)} 满星或不可升，本次已升${result.upgraded}次`,
+                type: "info",
+              });
+            } else {
+              // 单个英雄不可再升（碎片不足/未拥有等），记录原因后继续下一个
+              addLog({
+                time: new Date().toLocaleTimeString(),
+                message: `${token.name} ${heroLabel(hero)} 升星停止（已升${result.upgraded}次）：${errText}`,
+                type: "info",
+              });
+            }
           }
           if (abortRemainingHeroes) {
             break;
@@ -355,95 +489,86 @@ export function createTasksItem(deps) {
 
         await ensureConnection(tokenId);
 
+        // 一键点亮协议（2026-09-27 游戏内抓包）：book_batchupgrade {club, isArtifact, isSkin}
+        // 英雄图鉴按阵营 club=1~4 分组；鱼灵 isArtifact=true；皮肤 isSkin=true（club=0）。
+        // 服务端每次调用只点亮一部分可点亮项，因此每个组合循环发送，
+        // 直到服务器拒绝（没有更多可点亮）为止。
+        const bookGroups = [
+          { label: "英雄·阵营1", params: { club: 1, isArtifact: false, isSkin: false } },
+          { label: "英雄·阵营2", params: { club: 2, isArtifact: false, isSkin: false } },
+          { label: "英雄·阵营3", params: { club: 3, isArtifact: false, isSkin: false } },
+          { label: "英雄·阵营4", params: { club: 4, isArtifact: false, isSkin: false } },
+          { label: "鱼灵", params: { club: 0, isArtifact: true, isSkin: false } },
+          { label: "皮肤", params: { club: 0, isArtifact: false, isSkin: true } },
+        ];
+
         let abortRemainingBooks = false;
-        const upgradedCount = { 英雄: 0, 鱼灵: 0 };
-        let scanRound = 0;
+        const totalUpgraded = {};
 
-        // 一次升星可能会改变后续图鉴项的可升级状态。完整扫描一轮后只要
-        // 仍有成功项，就重新读取角色图鉴并再扫一轮，直到整轮零成功。
-        while (!shouldStop.value && !abortRemainingBooks) {
-          scanRound++;
-          const bookTargets = await getBookUpgradeTargets(tokenId);
-          if (scanRound === 1) {
-            const fishCount = bookTargets.filter(
-              (target) => target.type === "鱼灵",
-            ).length;
-            addLog({
-              time: new Date().toLocaleTimeString(),
-              message: `${token.name} 已读取图鉴：英雄 ${heroIds.length} 个，鱼灵 ${fishCount} 个`,
-              type: "info",
-            });
-          }
+        for (const group of bookGroups) {
+          if (shouldStop.value || abortRemainingBooks) break;
 
-          let roundSuccessCount = 0;
-          for (const target of bookTargets) {
-            if (shouldStop.value) break;
-
-            const result = await upgradeStarUntilBlocked({
-              shouldStop: () => shouldStop.value,
-              sendUpgrade: () => {
-                const isArtifact = target.type === "鱼灵";
-                return tokenStore.sendMessageWithPromise(
-                  tokenId,
-                  isArtifact ? "book_upgradeartifact" : "book_upgrade",
-                  isArtifact
-                    ? { artifactId: target.id }
-                    : { heroId: target.id },
-                  5000,
-                );
-              },
-              onSuccess: (count) => {
-                upgradedCount[target.type]++;
-                roundSuccessCount++;
-                addLog({
-                  time: new Date().toLocaleTimeString(),
-                  message: `${token.name} ${target.type}ID:${target.id} 图鉴升星成功 (第${count}次)`,
-                  type: "success",
-                });
-              },
-              onRetry: (error, retryCount, retryDelay) => {
-                const limited = isRateLimitError(error);
-                addLog({
-                  time: new Date().toLocaleTimeString(),
-                  message: limited
-                    ? `${token.name} ${target.type}ID:${target.id} 图鉴升星触发服务器限流，${retryDelay / 1000}秒后重试 (${retryCount}/2)：${error?.message || error}`
-                    : `${token.name} ${target.type}ID:${target.id} 图鉴升星请求或连接异常，${retryDelay / 1000}秒后重试 (${retryCount}/2)：${error?.message || error}`,
-                  type: "warning",
-                });
-              },
-              waitAfterSuccess: () =>
-                new Promise((resolve) =>
-                  setTimeout(resolve, delayConfig.action),
-                ),
-            });
-
-            if (result.abortAccount) {
-              abortRemainingBooks = true;
-              const limited = isRateLimitError(result.error);
+          const result = await upgradeStarUntilBlocked({
+            shouldStop: () => shouldStop.value,
+            sendUpgrade: () =>
+              tokenStore.sendMessageWithPromise(
+                tokenId,
+                "book_batchupgrade",
+                group.params,
+                5000,
+              ),
+            onSuccess: (count) => {
+              totalUpgraded[group.label] = count;
+              addLog({
+                time: new Date().toLocaleTimeString(),
+                message: `${token.name} 图鉴一键点亮·${group.label} 第${count}轮成功`,
+                type: "success",
+              });
+            },
+            onRetry: (error, retryCount, retryDelay) => {
+              const limited = isRateLimitError(error);
               addLog({
                 time: new Date().toLocaleTimeString(),
                 message: limited
-                  ? `${token.name} 图鉴升星连续3次触发服务器限流，已停止该账号后续升星：${result.error?.message || result.error}`
-                  : `${token.name} 图鉴升星请求或连接异常连续失败，已停止该账号后续升星：${result.error?.message || result.error}`,
+                  ? `${token.name} 图鉴一键点亮·${group.label} 触发服务器限流，${retryDelay / 1000}秒后重试 (${retryCount}/1)：${error?.message || error}`
+                  : `${token.name} 图鉴一键点亮·${group.label} 请求或连接异常，${retryDelay / 1000}秒后重试 (${retryCount}/1)：${error?.message || error}`,
                 type: "warning",
               });
-              break;
-            }
-          }
-
-          if (roundSuccessCount === 0 || shouldStop.value) break;
-          addLog({
-            time: new Date().toLocaleTimeString(),
-            message: `${token.name} 图鉴第 ${scanRound} 轮仍升星 ${roundSuccessCount} 次，重新读取后继续检查`,
-            type: "info",
+            },
+            waitAfterSuccess: () =>
+              new Promise((resolve) =>
+                setTimeout(resolve, delayConfig.action),
+              ),
           });
-          await new Promise((resolve) => setTimeout(resolve, delayConfig.action));
+
+          if (result.abortAccount) {
+            abortRemainingBooks = true;
+            const limited = isRateLimitError(result.error);
+            addLog({
+              time: new Date().toLocaleTimeString(),
+              message: limited
+                ? `${token.name} 图鉴一键点亮限流重试后仍失败，已停止该账号后续点亮：${result.error?.message || result.error}`
+                : `${token.name} 图鉴一键点亮请求或连接异常重试后仍失败，已停止该账号后续点亮：${result.error?.message || result.error}`,
+              type: "warning",
+            });
+          } else if (result.upgraded === 0 && result.error) {
+            // 该组合没有可点亮的图鉴（正常业务拒绝）
+            addLog({
+              time: new Date().toLocaleTimeString(),
+              message: `${token.name} 图鉴一键点亮·${group.label} 无可点亮项：${result.error?.message || result.error}`,
+              type: "info",
+            });
+          }
         }
 
         tokenStatus.value[tokenId] = "completed";
+        const summary =
+          Object.entries(totalUpgraded)
+            .map(([label, count]) => `${label} ${count}轮`)
+            .join("，") || "无可点亮项";
         addLog({
           time: new Date().toLocaleTimeString(),
-          message: `${token.name} === 图鉴升星完成：英雄 ${upgradedCount.英雄} 次，鱼灵 ${upgradedCount.鱼灵} 次 ===`,
+          message: `${token.name} === 图鉴一键点亮完成：${summary} ===`,
           type: "success",
         });
       } catch (error) {
