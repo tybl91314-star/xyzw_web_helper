@@ -6320,6 +6320,7 @@ const stopBatch = () => {
   align-items: center;
   gap: 6px;
   min-width: 0;
+  grid-column: 1 / -1;
 }
 
 .weird-tower-inline > :deep(.n-button) {
@@ -6332,6 +6333,7 @@ const stopBatch = () => {
   align-items: center;
   gap: 6px;
   min-width: 0;
+  grid-column: 1 / -1;
 }
 
 .invest-count-input {
