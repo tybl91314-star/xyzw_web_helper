@@ -82,3 +82,4 @@ dist.zip
 *.bin
 bin/
 server/config.json
+vite.config.js.timestamp-*.mjs
