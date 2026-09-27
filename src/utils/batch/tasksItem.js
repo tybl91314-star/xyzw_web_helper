@@ -500,6 +500,42 @@ export function createTasksItem(deps) {
 
         await ensureConnection(tokenId);
 
+        // 本地预检（2026-09-27 role_getroleinforesp 抓包验证）：
+        // 图鉴数据在 role.heroes[heroId].bookStar，可点亮条件 = bookStar < star
+        // （张辽红 star13/bookStar8 有红点可点亮；司马懿 21/21、郭嘉 21/21 无红点）。
+        // 阵营无任何可点亮英雄时直接跳过，不发 book_batchupgrade（避免 600012 试探）。
+        const CLUB_BY_TYPE = { 魏国: 1, 蜀国: 2, 吴国: 3, 群雄: 4 };
+        const upgradableByClub = { 1: 0, 2: 0, 3: 0, 4: 0 };
+        try {
+          const roleRes = await tokenStore.sendMessageWithPromise(
+            tokenId,
+            "role_getroleinfo",
+            {},
+            5000,
+          );
+          const roleData = roleRes?.role || roleRes || {};
+          Object.values(roleData.heroes || {}).forEach((h) => {
+            const dict = HERO_DICT[h?.heroId];
+            const club = dict && CLUB_BY_TYPE[dict.type];
+            if (!club) return;
+            const bookStar = Number(h?.bookStar ?? 0);
+            const star = Number(h?.star ?? 0);
+            if (star > 0 && bookStar < star) upgradableByClub[club]++;
+          });
+          addLog({
+            time: new Date().toLocaleTimeString(),
+            message: `${token.name} 图鉴预检：阵营1可点亮${upgradableByClub[1]}个，阵营2可点亮${upgradableByClub[2]}个，阵营3可点亮${upgradableByClub[3]}个，阵营4可点亮${upgradableByClub[4]}个`,
+            type: "info",
+          });
+        } catch (e) {
+          addLog({
+            time: new Date().toLocaleTimeString(),
+            message: `${token.name} 图鉴预检失败（${e?.message || e}），改为逐组试探`,
+            type: "warning",
+          });
+          upgradableByClub[1] = upgradableByClub[2] = upgradableByClub[3] = upgradableByClub[4] = -1; // -1 = 未知，照常试探
+        }
+
         // 一键点亮协议（2026-09-27 游戏内抓包）：book_batchupgrade {club, isArtifact, isSkin}
         // 英雄图鉴按阵营 club=1~4 分组；鱼灵 isArtifact=true；皮肤 isSkin=true（club=0）。
         // 服务端每次调用只点亮一部分可点亮项，因此每个组合循环发送，
@@ -518,6 +554,12 @@ export function createTasksItem(deps) {
 
         for (const group of bookGroups) {
           if (shouldStop.value || abortRemainingBooks) break;
+
+          // 英雄阵营组：预检无可点亮项时静默跳过（-1 = 预检失败照常试探）
+          const clubMatch = group.label.match(/阵营(\d)/);
+          if (clubMatch && upgradableByClub[clubMatch[1]] === 0) {
+            continue;
+          }
 
           const result = await upgradeStarUntilBlocked({
             shouldStop: () => shouldStop.value,
@@ -563,10 +605,14 @@ export function createTasksItem(deps) {
               type: "warning",
             });
           } else if (result.upgraded === 0 && result.error) {
-            // 该组合没有可点亮的图鉴（正常业务拒绝）
+            // 该组合没有可点亮的图鉴（已发过接口，正常业务拒绝也要输出）
+            const rawMsg = String(result.error?.message || result.error || "");
+            const isNothingToUpgrade = /600012|20002|未知错误/.test(rawMsg);
             addLog({
               time: new Date().toLocaleTimeString(),
-              message: `${token.name} 图鉴一键点亮·${group.label} 无可点亮项：${result.error?.message || result.error}`,
+              message: isNothingToUpgrade
+                ? `${token.name} 图鉴一键点亮·${group.label} 无可点亮项（图鉴已满或本期无内容）`
+                : `${token.name} 图鉴一键点亮·${group.label} 无可点亮项：${rawMsg}`,
               type: "info",
             });
           }
