@@ -283,51 +283,44 @@
             type="line"
             animated
           >
-            <n-tab-pane name="daily" tab="日常">
+                        <n-tab-pane name="daily" tab="日常">
               <n-space>
-                <n-button
-                  size="small"
-                  @click="claimHangUpRewards"
-                  :disabled="isRunning || selectedTokens.length === 0"
-                >
-                  领取挂机
-                </n-button>
-                <n-button
+<n-button
                   size="small"
                   @click="batchAddHangUpTime"
                   :disabled="isRunning || selectedTokens.length === 0"
                 >
-                  一键加钟
+                    一键加钟
                 </n-button>
-                <n-button
+<n-button
+                  size="small"
+                  @click="claimHangUpRewards"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                >
+                    领取挂机
+                </n-button>
+<n-button
                   size="small"
                   @click="resetBottles"
                   :disabled="isRunning || selectedTokens.length === 0"
                 >
-                  重置罐子
+                    重置罐子
                 </n-button>
-                <n-button
+<n-button
                   size="small"
                   @click="batchlingguanzi"
                   :disabled="isRunning || selectedTokens.length === 0"
                 >
-                  一键领取罐子
+                    领取罐子
                 </n-button>
-                <n-button
+<n-button
                   size="small"
                   @click="batchclubsign"
                   :disabled="isRunning || selectedTokens.length === 0"
                 >
-                  一键俱乐部签到
+                    俱乐部签到
                 </n-button>
-                <n-button
-                  size="small"
-                  @click="batchStudy"
-                  :disabled="isRunning || selectedTokens.length === 0"
-                >
-                  一键答题
-                </n-button>
-                <n-button
+<n-button
                   size="small"
                   @click="batcharenafight"
                   :disabled="
@@ -336,55 +329,66 @@
                     !isarenaActivityOpen
                   "
                 >
-                  一键竞技场战斗3次
+                    竞技场3次
                 </n-button>
-                <n-button
+<n-button
                   size="small"
                   @click="store_purchase"
                   :disabled="isRunning || selectedTokens.length === 0"
                 >
-                  一键黑市采购
+                    黑市采购
                 </n-button>
-                <n-button
+<n-button
                   size="small"
                   @click="collection_claimfreereward"
                   :disabled="isRunning || selectedTokens.length === 0"
                 >
-                  一键领取珍宝阁
+                    领取珍宝阁
                 </n-button>
-                <n-button
-                  size="small"
-                  @click="activity_claimweeklyfree"
-                  :disabled="isRunning || selectedTokens.length === 0"
-                >
-                  一键领取单周福利
-                </n-button>
-                <n-button
+<n-button
                   size="small"
                   @click="batchGenieSweep"
                   :disabled="isRunning || selectedTokens.length === 0"
                 >
-                  一键灯神扫荡
+                    灯神扫荡
+                </n-button>
+              </n-space>
+            </n-tab-pane>
+            <n-tab-pane name="weekly" tab="周常">
+              <n-space>
+<n-button
+                  size="small"
+                  @click="activity_claimweeklyfree"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                >
+                    领取单周福利
+                </n-button>
+<n-button
+                  size="small"
+                  @click="batchStudy"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                >
+                    一键答题
+                </n-button>
+<n-button
+                  size="small"
+                  @click="legion_storebuygoods"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                >
+                    盐锭买四圣碎片
+                </n-button>
+<n-button
+                  size="small"
+                  @click="legionStoreBuySkinCoins"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                >
+                    盐锭买皮肤币
                 </n-button>
               </n-space>
             </n-tab-pane>
             <n-tab-pane name="dungeon" tab="副本">
               <div class="dungeon-task-grid">
-                <n-button
-                  size="small"
-                  @click="climbTower"
-                  :disabled="isRunning || selectedTokens.length === 0"
-                >
-                  一键爬塔
-                </n-button>
-                <n-button
-                  size="small"
-                  @click="batchClaimPeachTasks"
-                  :disabled="isRunning || selectedTokens.length === 0"
-                >
-                  一键领取蟠桃园任务
-                </n-button>
-                <n-button
+<n-button
                   size="small"
                   @click="batchmengjing"
                   :disabled="
@@ -393,9 +397,9 @@
                     !ismengjingActivityOpen
                   "
                 >
-                  一键梦境
+                    一键梦境
                 </n-button>
-                <n-button
+<n-button
                   size="small"
                   @click="batchBuyDreamItems"
                   :disabled="
@@ -404,16 +408,37 @@
                     !ismengjingActivityOpen
                   "
                 >
-                  一键购买梦境商品
+                    购买梦境商品
                 </n-button>
-                <n-button
+<n-button
+                  size="small"
+                  @click="climbTower"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                >
+                    一键爬塔
+                </n-button>
+<n-button
                   size="small"
                   @click="skinChallenge"
                   :disabled="isRunning || selectedTokens.length === 0"
                 >
-                  一键换皮闯关
+                    换皮闯关
                 </n-button>
-                <n-popselect
+<n-button
+                  size="small"
+                  @click="batchMatchAppointment"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                >
+                    比赛预约
+                </n-button>
+<n-button
+                  size="small"
+                  @click="batchApexGuess"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                >
+                    逐鹿盐山竞猜
+                </n-button>
+<n-popselect
                   :value="footballPick"
                   :options="footballPickOptions"
                   trigger="click"
@@ -427,30 +452,115 @@
                     咸鱼神杯竞猜({{ footballPickLabel }})
                   </n-button>
                 </n-popselect>
-                <n-button
-                  size="small"
-                  @click="batchMatchAppointment"
-                  :disabled="isRunning || selectedTokens.length === 0"
-                >
-                  比赛预约
-                </n-button>
-                <n-button
-                  size="small"
-                  @click="batchApexGuess"
-                  :disabled="isRunning || selectedTokens.length === 0"
-                >
-                  逐鹿盐山竞猜
-                </n-button>
-                <n-button
+<n-button
                   size="small"
                   @click="batchSummerAllStarVote"
                   :disabled="isRunning || selectedTokens.length === 0"
                 >
-                  咸鱼神杯全明星投票
+                    咸鱼神杯投票
                 </n-button>
               </div>
             </n-tab-pane>
-            <n-tab-pane name="pet" tab="宠物">
+            <n-tab-pane name="resourceUse" tab="资源使用">
+              <n-space>
+<n-button
+                  size="small"
+                  @click="openHelperModal('box')"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                >
+                    批量开箱
+                </n-button>
+<n-button
+                  size="small"
+                  @click="openHelperModal('pointsBox')"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                >
+                    按积分开箱
+                </n-button>
+<n-button
+                  size="small"
+                  @click="batchClaimBoxPointReward"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                >
+                    领取宝箱积分
+                </n-button>
+<n-button
+                  size="small"
+                  @click="openHelperModal('fish')"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                >
+                    批量钓鱼
+                </n-button>
+<n-button
+                  size="small"
+                  @click="openHelperModal('recruit')"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                >
+                    批量招募
+                </n-button>
+              </n-space>
+            </n-tab-pane>
+            <n-tab-pane name="resourceClaim" tab="资源领取">
+              <n-space>
+<n-button
+                  size="small"
+                  @click="batchHeroUpgrade"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                >
+                    一键英雄升星
+                </n-button>
+<n-button
+                  size="small"
+                  @click="batchFishSpiritUpgrade"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                >
+                    一键鱼灵升星
+                </n-button>
+<n-button
+                  size="small"
+                  @click="batchBookUpgrade"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                >
+                    一键图鉴升星
+                </n-button>
+<n-button
+                  size="small"
+                  @click="batchClaimStarRewards"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                >
+                    一键领取图鉴奖励
+                </n-button>
+<n-button
+                  size="small"
+                  @click="batchMarkMailRead"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                >
+                    领取邮件并已读
+                </n-button>
+<n-button
+                  size="small"
+                  @click="batchDeleteReadMails"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                >
+                    一键邮件删除
+                </n-button>
+<n-button
+                  size="small"
+                  @click="batchClaimPeachTasks"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                >
+                    一键领取蟠桃园任务
+                </n-button>
+<n-button
+                  size="small"
+                  @click="batchClaimNightmareCompass"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                >
+                    十殿罗盘奖励领取
+                </n-button>
+              </n-space>
+            </n-tab-pane>
+<n-tab-pane name="pet" tab="宠物">
               <div class="pet-action-box pet-merge-box">
                 <div class="pet-merge-row">
                   <span class="pet-control-label">合成最高品质</span>
@@ -524,7 +634,7 @@
                 </div>
               </div>
             </n-tab-pane>
-            <n-tab-pane name="weirdTower" tab="怪异塔">
+<n-tab-pane name="weirdTower" tab="怪异塔">
               <n-space>
                 <n-input-number
                   v-model:value="weirdTowerMaxClimb"
@@ -561,109 +671,7 @@
                 </n-button>
               </n-space>
             </n-tab-pane>
-            <n-tab-pane name="resource" tab="资源">
-              <n-space>
-                <n-button
-                  size="small"
-                  @click="openHelperModal('box')"
-                  :disabled="isRunning || selectedTokens.length === 0"
-                >
-                  批量开箱
-                </n-button>
-                <n-button
-                  size="small"
-                  @click="openHelperModal('pointsBox')"
-                  :disabled="isRunning || selectedTokens.length === 0"
-                >
-                  按积分开箱
-                </n-button>
-                <n-button
-                  size="small"
-                  @click="batchClaimBoxPointReward"
-                  :disabled="isRunning || selectedTokens.length === 0"
-                >
-                  领取宝箱积分
-                </n-button>
-                <n-button
-                  size="small"
-                  @click="openHelperModal('fish')"
-                  :disabled="isRunning || selectedTokens.length === 0"
-                >
-                  批量钓鱼
-                </n-button>
-                <n-button
-                  size="small"
-                  @click="openHelperModal('recruit')"
-                  :disabled="isRunning || selectedTokens.length === 0"
-                >
-                  批量招募
-                </n-button>
-                <n-button
-                  size="small"
-                  @click="batchHeroUpgrade"
-                  :disabled="isRunning || selectedTokens.length === 0"
-                >
-                  一键英雄升星
-                </n-button>
-                <n-button
-                  size="small"
-                  @click="batchFishSpiritUpgrade"
-                  :disabled="isRunning || selectedTokens.length === 0"
-                >
-                  一键鱼灵升星
-                </n-button>
-                <n-button
-                  size="small"
-                  @click="batchBookUpgrade"
-                  :disabled="isRunning || selectedTokens.length === 0"
-                >
-                  一键图鉴升星
-                </n-button>
-                <n-button
-                  size="small"
-                  @click="batchClaimStarRewards"
-                  :disabled="isRunning || selectedTokens.length === 0"
-                >
-                  一键领取图鉴奖励
-                </n-button>
-                <n-button
-                  size="small"
-                  @click="batchClaimNightmareCompass"
-                  :disabled="isRunning || selectedTokens.length === 0"
-                >
-                  十殿罗盘奖励领取
-                </n-button>
-                <n-button
-                  size="small"
-                  @click="batchMarkMailRead"
-                  :disabled="isRunning || selectedTokens.length === 0"
-                >
-                  领取邮件并已读
-                </n-button>
-                <n-button
-                  size="small"
-                  @click="batchDeleteReadMails"
-                  :disabled="isRunning || selectedTokens.length === 0"
-                >
-                  一键邮件删除
-                </n-button>
-                <n-button
-                  size="small"
-                  @click="legion_storebuygoods"
-                  :disabled="isRunning || selectedTokens.length === 0"
-                >
-                  一键购买四圣碎片
-                </n-button>
-                <n-button
-                  size="small"
-                  @click="legionStoreBuySkinCoins"
-                  :disabled="isRunning || selectedTokens.length === 0"
-                >
-                  一键购买俱乐部5皮肤币
-                </n-button>
-              </n-space>
-            </n-tab-pane>
-            <n-tab-pane name="legacy" tab="功法">
+<n-tab-pane name="legacy" tab="功法">
               <n-space>
                 <n-button
                   size="small"
@@ -681,7 +689,7 @@
                 </n-button>
               </n-space>
             </n-tab-pane>
-            <n-tab-pane name="camp" tab="营地">
+<n-tab-pane name="camp" tab="营地">
               <div class="camp-normal-attack-box">
                 <div class="camp-normal-attack-title">玩家目标攻打设置（仅用于“一键攻打”）</div>
                 <div class="camp-controls">
@@ -769,7 +777,7 @@
                 玩家目标攻打：同俱乐部按当前装备红淬从低到高排队，不同俱乐部并行；只切磋当前符合所选难度的目标，达到胜率阈值后攻打。空投、声望任务和篝火抽奖均不使用上方设置，账号可并行执行。
               </div>
             </n-tab-pane>
-            <n-tab-pane name="monthly" tab="月度">
+<n-tab-pane name="monthly" tab="月度">
               <n-space>
                 <n-button
                   size="small"
@@ -2712,10 +2720,12 @@ watch(
 const activeBatchFunctionTab = ref("daily");
 const batchFunctionTabs = [
   { value: "daily", label: "日常" },
+  { value: "weekly", label: "周常" },
   { value: "dungeon", label: "副本" },
+  { value: "resourceUse", label: "资源使用" },
+  { value: "resourceClaim", label: "资源领取" },
   { value: "pet", label: "宠物" },
   { value: "weirdTower", label: "怪异塔" },
-  { value: "resource", label: "资源" },
   { value: "legacy", label: "功法" },
   { value: "camp", label: "营地" },
   { value: "monthly", label: "月度" },
