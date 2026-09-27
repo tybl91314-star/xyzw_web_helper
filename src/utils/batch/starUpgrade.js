@@ -1,3 +1,5 @@
+import { acquireSendSlot } from "./rateLimiter.js";
+
 const STAR_UPGRADE_FATAL_PATTERN = /400312|密码(?:解除)?失败|密码.*错误/i;
 const STAR_UPGRADE_RETRY_PATTERN =
   /200400|400340|服务器错误:\s*429\b|触发服务器限流|操作太快|操作过快|请求过于频繁|too many requests|rate[ _-]?limit(?:ed|ing)?|请求超时|timeout|WebSocket|网络|连接(?:已关闭|断开|失败)/i;
@@ -37,6 +39,8 @@ export async function upgradeStarUntilBlocked({
       return { upgraded, error: null, exhausted: true, abortAccount: false };
     }
     try {
+      // 全局限速：多号并行时合计每秒最多 3 条（1 秒滑动窗口）
+      await acquireSendSlot();
       await sendUpgrade();
       upgraded++;
       retryCount = 0;
