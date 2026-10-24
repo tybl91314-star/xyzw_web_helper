@@ -462,6 +462,20 @@
                 >
                     换皮闯关
                 </n-button>
+                <n-button
+                  size="small"
+                  @click="anniversaryWish"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                >
+                    周年祝福及领取
+                </n-button>
+                <n-button
+                  size="small"
+                  @click="anniversaryTasks"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                >
+                    咸来入境
+                </n-button>
                 <div class="weird-tower-inline">
                   <n-input-number
                     v-model:value="weirdTowerMaxClimb"
@@ -672,6 +686,13 @@
                   :disabled="isRunning || selectedTokens.length === 0"
                 >
                     批量功法残卷赠送
+                </n-button>
+                <n-button
+                  size="small"
+                  @click="cdkeyModalVisible = true"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                >
+                    兑换码领取
                 </n-button>
               </div>
             </n-tab-pane>
@@ -1331,6 +1352,34 @@
         <!-- Actions -->
         <div class="modal-actions" style="margin-top: 20px; text-align: right">
           <n-button @click="showAccountTemplateModal = false">关闭</n-button>
+        </div>
+      </div>
+    </n-modal>
+
+    <!-- 兑换码领取 -->
+    <n-modal
+      v-model:show="cdkeyModalVisible"
+      preset="card"
+      title="兑换码领取"
+      style="width: 90%; max-width: 560px"
+    >
+      <div class="settings-content">
+        <div class="setting-item" style="display: block">
+          <label class="setting-label">兑换码（多个用逗号分隔，支持中英文逗号）</label>
+          <n-input
+            v-model:value="cdkeyInput"
+            type="textarea"
+            :rows="5"
+            placeholder="例如：5ZNVIP2026,wuzhounian2026"
+            style="margin-top: 8px"
+          />
+          <n-text depth="3" style="font-size: 12px; display: block; margin-top: 6px">
+            按顺序逐个兑换，失败（无效/已兑换/过期）会记录在日志中，不影响后续兑换码。
+          </n-text>
+        </div>
+        <div class="modal-actions" style="margin-top: 16px; text-align: right">
+          <n-button @click="cdkeyModalVisible = false" style="margin-right: 12px">取消</n-button>
+          <n-button type="primary" @click="confirmCdkeyClaim">开始兑换</n-button>
         </div>
       </div>
     </n-modal>
@@ -3338,6 +3387,24 @@ const recipientIdError = ref("");
 const recipientInfo = ref(null);
 const isQueryingRecipient = ref(false);
 const giftMode = ref("all");
+
+// 兑换码领取
+const cdkeyModalVisible = ref(false);
+const cdkeyInput = ref("");
+const confirmCdkeyClaim = async () => {
+  // 支持中英文逗号，逐项去空格、去空项、去重（保序）
+  const codes = cdkeyInput.value
+    .split(/[,，]/)
+    .map((code) => code.trim())
+    .filter(Boolean)
+    .filter((code, index, list) => list.indexOf(code) === index);
+  if (!codes.length) {
+    message.warning("请先输入兑换码");
+    return;
+  }
+  cdkeyModalVisible.value = false;
+  await batchClaimCdkey(codes);
+};
 const giftQuantityWan = ref(1);
 const securityPassword = ref(""); // 安全密码
 // 头像加载状态
@@ -3401,6 +3468,8 @@ const taskGroupDefinitions = [
       "climbTower",
       "batchmengjing",
       "skinChallenge",
+      "anniversaryWish",
+      "anniversaryTasks",
       "batchClaimPeachTasks",
       "batchBuyDreamItems",
       "batchMatchAppointment",
@@ -3435,6 +3504,7 @@ const taskGroupDefinitions = [
       "batchClaimNightmareCompass",
       "batchMarkMailRead",
       "batchDeleteReadMails",
+      "batchClaimCdkey",
       "legion_storebuygoods",
       "legionStoreBuySkinCoins",
     ],
@@ -5693,6 +5763,8 @@ const {
   climbTower,
   climbWeirdTower,
   skinChallenge,
+  anniversaryWish,
+  anniversaryTasks,
   batchUseItems,
   batchMergeItems,
   batchWeirdTowerItemMerge,
@@ -5717,6 +5789,7 @@ const {
   batchDeleteReadMails,
   batchClaimPeachTasks,
   batchGenieSweep,
+  batchClaimCdkey,
 } = tasksItem;
 
 const tasksDungeon = createQueuedTasks(createTasksDungeon);

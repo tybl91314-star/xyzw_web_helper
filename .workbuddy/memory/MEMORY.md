@@ -11,7 +11,12 @@
 - **英雄命名坑**：同名英雄可能是红/橙不同将（如张角/张辽各有两版），图鉴ID不同、碎片独立；同图鉴ID的多个实例（重复卡）才共享碎片池。升星逻辑必须按 fragmentId(=typeId) 分池。**图鉴ID分段=品质：1xx红/2xx橙/3xx紫**，重名显示用品质标注。**heroId 122=张辽(红)**（新红将，HERO_DICT 原缺失，2026-09-26 用户确认补录）；英雄实例数据无 name 字段，名字只能靠 HERO_DICT。满星/不可升（20002）不做持久化（用户要求），每次运行本地判断：星级 < HERO_MAX_STAR(=30，tasksItem.js 常量) 且碎片够升下一星才发请求。
 - **限流处理（2026-09-27 用户约定）**：限流/网络异常统一等 5 秒重试 1 次（starUpgrade.js RETRY_DELAY=5000、maxRetries=1），不做多轮指数退避；重试仍失败才停该账号。
 - **图鉴一键点亮**：协议 = `book_batchupgrade {club, isArtifact, isSkin}`（2026-09-27 游戏内抓包）：英雄按阵营 club=1~4、鱼灵 {club:0,isArtifact:true}、皮肤 {club:0,isSkin:true}；**每次调用只点亮一部分，须循环发到服务器拒绝为止**（batchBookUpgrade 已实现）。旧逐项协议 book_upgrade/book_upgradeartifact 不再用于图鉴升星。
+- **图鉴预检（2026-09-27 抓包验证）**：图鉴数据 = `role.heroes[heroId].bookStar`（role_getroleinforesp 内）；**可点亮条件 = bookStar < star**（张辽红 13/8 有红点，司马懿 21/21 无）。batchBookUpgrade 按 HERO_DICT.type（魏国/蜀国/吴国/群雄→club1~4）预检各阵营可点亮数，为 0 跳过不发；预检失败=-1 照常试探。鱼灵/皮肤结构未解析仍试探。600012=无可能点亮（业务拒绝）。
 - **道具投放协议（2026-09-27 抓包确认）**：`autumn_useitem {"itemNum":N}`，不含 itemId，服务器按当前活动道具结算；每期消耗活动只改 ACT_INVEST.cmd。背包结构 = `role.items`（map：`items[id].quantity`）。**活动道具 ID 每期连续一段**（用户发现）：本期 5286=投放道具(autumn_useitem 用的)、5287=普通道具、5288=黄金道具；上期为 5261/5262。每期只需用批量日志「背包道具清单」dump 定位其中一个 ID，其余 ±1 推出，改 ACT_INVEST.itemId。UI（批量-资源使用）：数量输入（1~3000，默认2）+「最大」按钮（设3000）+「消耗道具投放」按钮；实际投放 = min(输入, 背包持有量, 3000)，一次发出。
+
+- **营地攻打·镜像营地（2026-10-13 抓包确认）**：`club_getinfo` 的 oppoMap.defenders 里镜像条目与真实条目**共用同一 roleId**，靠每条 defender 的 `mirror` 字段区分（实测节点29/30 是节点1/5 的镜像）；镜像营地的挑战记录是独立一份，必须用 `club_getdefenserecord {targetId:<roleId>, targetIsMirror:true}` 才能取到，真实营地**不带**该参数。统计/难度必须按 `roleId|mirror` 分键，否则镜像营地的攻打次数会漏（TY_3/XG_2 案例）。抓包脚本：`D:\咸鱼之王\JS\app可用\营地记录抓包v1.2.js`（源码 js/club-record-capture.entry.js + js/club-capture-banner.js，esbuild 打包）。
+- **抓包脚本铁律**：`g_utils.parse` / bonProtocol 的解密是**原地 XOR 改写 buffer**，hook WebSocket 收发时**必须先把 buffer 拷贝**（`data.slice(0)` / `data.buffer.slice(offset, offset+length)`）再解析，否则改坏游戏自己的收发包 → 登录失败「网络不稳定 -5 canceled」、游戏中频繁弹框。
+- **游戏内协议抓包法**：patch `WebSocket.prototype.send`（真实 socket 一发包即暴露）+ 自带 bon/lz4 解码 → 面板显示 cmd 与参数；游戏里点哪个按钮，就能抓到该操作的真实协议与参数（比猜参数名可靠）。`club_getdefenserecord` 的 resp.records 每条含 roleId(进攻方)/isWin(false=攻方胜)/created/recordName/nodeId(进攻方自己格位)。
 
 ## 消耗助手脚本开发流程（用户约定）
 - 唯一源码：`js/AI之王一键消耗助手.js`（工作空间 js/ 文件夹），以后修改只改这个文件。
@@ -35,3 +40,6 @@
 - **cap sync android 在本机不可用**：其内部 fs.remove 清理步骤会失败，导致静默不同步（曾造成 1.13.1 APK 打的是 9/5 旧前端，消耗活动组件丢失）。
 - 正确做法：vite build 后手动 `cp -r dist/* android/app/src/main/assets/public/`（覆盖不删除），再 gradle assembleRelease。
 - 打包后必须验证：`grep -l "消耗活动助手" android/app/src/main/assets/public/assets/*.js` 或解包 APK 确认新组件在内。
+
+## towers 闯关协议（2026-10-16 抓包）
+- 换皮闯关/周年烧烤同用 towers_getinfo/start/fight {actId,towerType}；actId=周期周五日期YYMMDD+序号（旧换皮…1、周年烧烤…3），**不要按日期猜死，探测序号1~6动态发现**。新结构 resp.towerData={actId,season,towerData:{type:{actTowerLv,fighting,pass,winCnt,maxWinCnt,...}},levelRewardMap:null}；start 一次后连续 fight，胜=actTowerLv+1，败=fighting变false；curHP=battleData.result.accept.ext.curHP（accept=防守方）。旧结构走 levelRewardMap + 周几开放。抓包脚本：闯关活动抓包v1.0（js/tower-record-capture.entry.js）。

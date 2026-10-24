@@ -7,51 +7,7 @@ import { $CacheManager } from "@/stores/cache";
 import { bonProtocol, g_utils } from "./bonProtocol.js";
 import { wsLogger, gameLogger } from "./logger.js";
 import { formatServerErrorMessage } from "./serverError.js";
-
-/**
- * 错误码映射表
- * 用于将服务器返回的错误码转换为可读的错误描述
- */
-const errorCodeMap = {
-  700010: "任务未达成完成条件",
-  1400010: "没有购买该月卡,不能领取每日奖励",
-  12000116: "今日已领取免费奖励",
-  3300060: "扫荡条件不满足",
-  1300040: "已按清单购买或当前没有可采购商品",
-  1300050: "请修改您的采购次数",
-  13000070: "营地目标状态已变化，请刷新后重试",
-  200020: "出了点小问题，请尝试重启游戏解决～",
-  200160: "模块未开启",
-  7500140: "请先输入密码",
-  7500100: "密码输入错误",
-  7500120: "密码输入错误次数已达上限",
-  200400: "触发服务器限流（请求过于频繁），请稍后再试",
-  200760: "您当前看到的界面已发生变化，请重新登录",
-  2300190: "今天已经签到过了",
-  2600040: "已经选择过上阵武将了",
-  3100080: "今日答题次数已用完",
-  2300370: "俱乐部商品购买数量超出上限",
-  400000: "物品不存在",
-  1500020: "能量不足",
-  2300070: "未加入俱乐部",
-  3500020: "没有可领取的奖励",
-  3500030: "奖励已全部领取",
-  12000050: "今日发车次数已达上限",
-  12000060: "不在发车时间内",
-  400190: "没有可领取的签到奖励",
-  1000020: "今天已经领取过奖励了",
-  3300050: "购买数量超出限制",
-  700020: "已经领取过这个任务",
-  12400000: "挂机奖励领取过于频繁",
-  2300250: "俱乐部BOSS今日攻打次数已用完",
-  400010: "物品数量不足",
-  7900023: "已达到使用次数上限",
-  12300040: "没有空格子了",
-  12300080: "未达到解锁条件",
-  200330: "无效的ID",
-  1500040: "上座塔的奖励未领取",
-  1500010: "已经全部通关",
-};
+import { describeServerError } from "./serverErrorCodes.js";
 
 // 事件节流定义表，根据实际需要调整命令和节流时间
 const CmdDebounceMap = {
@@ -177,6 +133,8 @@ export function registerDefaultCommands(reg) {
     })
     .register("item_openbox", { itemId: 2001, number: 10 })
     .register("item_batchclaimboxpointreward")
+    // 宝箱积分兑换开箱（2026-10-17 抓包）：每次消耗宝箱积分随机出一个宝箱，响应为 item_openboxresp
+    .register("item_claimboxpointreward")
     .register("item_openpack")
     .register("rank_getserverrank")
 
@@ -381,6 +339,21 @@ export function registerDefaultCommands(reg) {
     .register("activity_getactegameinfo", { actId: 0 })
     .register("activity_actegamestageclaim", { actId: 0 })
     .register("activity_recyclewarorderrewardclaim")
+    // 周年胶卷活动（2026-10-17 抓包）：任务领取 / 放入胶卷 / 出片奖励 / 连卡阅读
+    .register("activity_warorderget", { actId: 0 })
+    .register("activity_warordertaskclaim", { actId: 0, missionId: 0 })
+    .register("activity_photo", { activityId: 0, num: 0, pieceId: 0 })
+    .register("activity_claimphotoreward", { activityId: 0, pieceId: 0 })
+    .register("linkcard_readcard", { cardId: 0, readNum: 0 })
+    // 5周年庆典（2026-10-17 抓包）：生日祝福/进度奖励/庆典任务/累计充值
+    .register("celebrate_getcelebrateinfo")
+    .register("celebrate_sign")
+    .register("celebrate_claimfullserver", { idList: [] })
+    .register("celebrate_claimpersonal", { idList: [] })
+    .register("celebrate_share", { id: 0 })
+    .register("common_claimtotalreward", { activityId: 0, configId: 0 })
+    // 兑换码（设置→兑换，2026-10-17 抓包）：{"key":"码","platformType":"h5"}
+    .register("system_claimcdkreward", { key: "", platformType: "h5" })
     .register("legion_getpayloadtask")
     .register("legion_getpayloadkillrecord")
     .register("legion_getpayloadbf")
@@ -1182,7 +1155,7 @@ export class XyzwWebSocketClient {
       } else {
         // 获取错误描述
         const errorDesc =
-          errorCodeMap[packetCode] || packetHint || "未知错误";
+          describeServerError(packetCode, packetHint || "未知错误");
 
         promiseData.reject(
           new Error(formatServerErrorMessage(packetCode, errorDesc)),
@@ -1205,6 +1178,14 @@ export class XyzwWebSocketClient {
       activity_commonbuygoodsresp: "activity_commonbuygoods",
       activity_getactegameinforesp: "activity_getactegameinfo",
       activity_actegamestageclaimresp: "activity_actegamestageclaim",
+      // 庆典三种领取共用同一响应名，靠 seq 匹配；此处映射仅作旧版兜底
+      celebrate_getcelebrateinforesp: "celebrate_getcelebrateinfo",
+      celebrate_claimresp: [
+        "celebrate_claimfullserver",
+        "celebrate_claimpersonal",
+        "celebrate_share",
+      ],
+      common_rewardresp: "common_claimtotalreward",
       collection_goodslistresp: "collection_goodslist",
       collection_claimfreerewardresp: "collection_claimfreereward",
       legion_getarearankresp: "legion_getarearank",
@@ -1225,7 +1206,11 @@ export class XyzwWebSocketClient {
       hero_recruitresp: "hero_recruit",
       friend_batchresp: "friend_batch",
       system_claimhanguprewardresp: "system_claimhangupreward",
-      item_openboxresp: ["item_openbox", "item_batchclaimboxpointreward"],
+      item_openboxresp: [
+        "item_openbox",
+        "item_batchclaimboxpointreward",
+        "item_claimboxpointreward",
+      ],
       bottlehelper_claimresp: "bottlehelper_claim",
       bottlehelper_startresp: "bottlehelper_start",
       bottlehelper_stopresp: "bottlehelper_stop",
@@ -1314,7 +1299,12 @@ export class XyzwWebSocketClient {
       car_researchresp: "car_research",
       car_claimpartconsumerewardresp: "car_claimpartconsumereward",
       role_gettargetteamresp: "role_gettargetteam",
-      activity_warorderclaimresp: "activity_recyclewarorderrewardclaim",
+      activity_warorderclaimresp: [
+        "activity_recyclewarorderrewardclaim",
+        "activity_warordertaskclaim",
+      ],
+      activity_photoresp: "activity_photo",
+      activity_rewardresp: "activity_claimphotoreward",
       arena_getarearankresp: "arena_getarearank",
       bosstower_gethelprankresp: "bosstower_gethelprank",
       // 功法相关响应映射
@@ -1354,6 +1344,7 @@ export class XyzwWebSocketClient {
         "hero_gointobattle",
         "hero_gobackbattle",
         "lordweapon_changedefaultweapon",
+        "linkcard_readcard",
       ],
       syncrewardresp: [
         "system_buygold",
@@ -1363,6 +1354,7 @@ export class XyzwWebSocketClient {
         "genie_sweep",
         "genie_buysweep",
         "system_signinreward",
+        "system_claimcdkreward",
         "dungeon_selecthero",
         "artifact_exchange",
         "hero_exchange",
@@ -1397,7 +1389,7 @@ export class XyzwWebSocketClient {
         } else {
           // 获取错误描述
           const errorDesc =
-            errorCodeMap[packetCode] || packetHint || "未知错误";
+            describeServerError(packetCode, packetHint || "未知错误");
 
           promiseData.reject(
             new Error(formatServerErrorMessage(packetCode, errorDesc)),

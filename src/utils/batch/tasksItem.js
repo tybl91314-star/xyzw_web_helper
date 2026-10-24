@@ -2170,6 +2170,85 @@ export function createTasksItem(deps) {
     message.success("按积分开箱结束");
   };
 
+  /**
+   * 兑换码批量领取（2026-10-17 抓包）：system_claimcdkreward { key, platformType: "h5" }
+   * 游戏里只能单个兑换；这里按顺序逐个提交，无效/已用过的码服务器会拒绝，不影响后续码。
+   * @param {string[]} codes 兑换码数组（调用方已按中英文逗号拆分并去空格）
+   */
+  const batchClaimCdkey = async (codes) => {
+    const list = (Array.isArray(codes) ? codes : [])
+      .map((code) => String(code || "").trim())
+      .filter(Boolean);
+    if (!list.length) {
+      message.warning("请先输入兑换码");
+      return;
+    }
+    if (selectedTokens.value.length === 0) return;
+
+    isRunning.value = true;
+    shouldStop.value = false;
+
+    selectedTokens.value.forEach((id) => {
+      tokenStatus.value[id] = "waiting";
+    });
+
+    const taskPromises = selectedTokens.value.map(async (tokenId) => {
+      if (shouldStop.value) return;
+
+      tokenStatus.value[tokenId] = "running";
+      const token = tokens.value.find((t) => t.id === tokenId);
+      const log = (text, type = "info") =>
+        addLog({
+          time: new Date().toLocaleTimeString(),
+          message: `${token.name} ${text}`,
+          type,
+        });
+
+      try {
+        log(`=== 开始兑换码领取（共 ${list.length} 个） ===`);
+        await ensureConnection(tokenId);
+
+        let successCount = 0;
+        for (const code of list) {
+          if (shouldStop.value) break;
+          try {
+            const res = await tokenStore.sendMessageWithPromise(
+              tokenId,
+              "system_claimcdkreward",
+              { key: code, platformType: "h5" },
+              8000,
+            );
+            const rewards = (res?.reward || res?.body?.reward || [])
+              .map((item) => `${item.itemId}×${item.value}`)
+              .join("，");
+            successCount++;
+            log(`兑换码 ${code} 兑换成功${rewards ? `：${rewards}` : ""}`, "success");
+          } catch (error) {
+            // 无效码 / 已兑换 / 过期都属正常业务拒绝
+            log(`兑换码 ${code} 兑换失败：${error.message}`, "warning");
+          }
+          await new Promise((r) => setTimeout(r, 400));
+        }
+
+        log(`兑换码领取完成：成功 ${successCount}/${list.length}`, successCount > 0 ? "success" : "warning");
+        tokenStatus.value[tokenId] = "completed";
+      } catch (error) {
+        console.error(error);
+        tokenStatus.value[tokenId] = "failed";
+        log(`兑换码领取失败: ${error.message}`, "error");
+      } finally {
+        tokenStore.closeWebSocketConnection(tokenId);
+        releaseConnectionSlot();
+      }
+    });
+
+    await Promise.all(taskPromises);
+
+    isRunning.value = false;
+    currentRunningTokenId.value = null;
+    message.success("兑换码领取结束");
+  };
+
   return {
     batchOpenBox,
     batchOpenBoxByPoints,
@@ -2185,5 +2264,6 @@ export function createTasksItem(deps) {
     batchDeleteReadMails,
     batchClaimPeachTasks,
     batchGenieSweep,
+    batchClaimCdkey,
   };
 }

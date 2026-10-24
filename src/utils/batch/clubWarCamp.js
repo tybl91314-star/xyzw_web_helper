@@ -479,6 +479,14 @@ const getLocalDayRangeSeconds = (now = new Date()) => {
 
 // 按“被点击目标”聚合其当天挑战记录。club_getdefenserecord 是防守方
 // 视角：isWin=false/0 表示进攻方挑战成功，正是目标难度升级所需的次数。
+// 镜像营地：defenders 里 mirror=true 的条目与真实营地共用 roleId，
+// 但挑战记录是独立的一份，查询时必须带 targetIsMirror:true 才能取到。
+export const isMirrorDefender = (member) =>
+  member?.mirror === true || numberOr(member?.mirror) > 0;
+
+// 同 roleId 的真实营地与镜像营地必须分开统计，故用 roleId|mirror 作为营地键。
+const campKey = (roleId, isMirror) => `${numberOr(roleId)}|${isMirror ? 1 : 0}`;
+
 export const buildCampTargetDefenseStats = ({ records, now = new Date() }) => {
   const { start, end } = getLocalDayRangeSeconds(now);
   const uniqueRecords = new Map();
@@ -493,12 +501,12 @@ export const buildCampTargetDefenseStats = ({ records, now = new Date() }) => {
 
   const totals = new Map();
   for (const record of uniqueRecords.values()) {
-    const targetId = numberOr(record?.targetId);
-    const current = totals.get(targetId) || { challengeCnt: 0, failCnt: 0 };
+    const key = campKey(record?.targetId, record?.targetIsMirror);
+    const current = totals.get(key) || { challengeCnt: 0, failCnt: 0 };
     current.challengeCnt++;
     // failCnt 表示进攻者失败次数；challengeCnt - failCnt 即挑战成功次数。
     if (record?.isWin === true || record?.isWin === 1) current.failCnt++;
-    totals.set(targetId, current);
+    totals.set(key, current);
   }
   return totals;
 };
@@ -509,30 +517,30 @@ export const buildCampSuccessfulAttackReports = ({
   now = new Date(),
 }) => {
   const { start, end } = getLocalDayRangeSeconds(now);
-  const nodeByTargetId = new Map((targets || []).map(({ nodeId, member }) =>
-    [numberOr(member?.roleId), numberOr(nodeId)]));
+  const nodeByTargetKey = new Map((targets || []).map(({ nodeId, member }) =>
+    [campKey(member?.roleId, isMirrorDefender(member)), numberOr(nodeId)]));
   const uniqueRecords = new Map();
   for (const [index, record] of (records || []).entries()) {
-    const targetId = numberOr(record?.targetId);
+    const targetKey = campKey(record?.targetId, record?.targetIsMirror);
     const created = numberOr(record?.created);
-    if (!nodeByTargetId.has(targetId) || created < start || created >= end) continue;
-    const key = `${targetId}:${record?.recordName ||
+    if (!nodeByTargetKey.has(targetKey) || created < start || created >= end) continue;
+    const key = `${targetKey}:${record?.recordName ||
       `${numberOr(record?.roleId)}:${created}:${index}`}`;
     if (!uniqueRecords.has(key)) uniqueRecords.set(key, { ...record, _order: index });
   }
 
   const recordsByTarget = new Map();
   for (const record of uniqueRecords.values()) {
-    const targetId = numberOr(record?.targetId);
-    const list = recordsByTarget.get(targetId) || [];
+    const targetKey = campKey(record?.targetId, record?.targetIsMirror);
+    const list = recordsByTarget.get(targetKey) || [];
     list.push(record);
-    recordsByTarget.set(targetId, list);
+    recordsByTarget.set(targetKey, list);
   }
 
   const labelsByAttacker = new Map();
   const metalNames = { 1: "金", 2: "银", 3: "铜" };
   const difficultyNames = { 1: "普通", 2: "困难", 3: "炼狱" };
-  for (const [targetId, targetRecords] of recordsByTarget) {
+  for (const [targetKey, targetRecords] of recordsByTarget) {
     targetRecords.sort((a, b) => numberOr(a?.created) - numberOr(b?.created) ||
       numberOr(a?._order) - numberOr(b?._order));
     let successfulHits = 0;
@@ -542,7 +550,7 @@ export const buildCampSuccessfulAttackReports = ({
       successfulHits++;
       const attackerId = numberOr(record?.roleId);
       if (!attackerId) continue;
-      const identity = identityForNode(nodeByTargetId.get(targetId));
+      const identity = identityForNode(nodeByTargetKey.get(targetKey));
       const label = `${metalNames[identity] || ""}${difficultyNames[difficulty] || ""}`;
       const counts = labelsByAttacker.get(attackerId) || new Map();
       counts.set(label, numberOr(counts.get(label)) + 1);
@@ -617,12 +625,16 @@ export async function runCampMemberAttackStats({
   const records = [];
   for (const [index, target] of targets.entries()) {
     if (shouldStop()) throw new Error("任务已停止");
-    const response = await send("club_getdefenserecord", {
-      targetId: numberOr(target.member?.roleId),
-    }, 10000);
+    const roleId = numberOr(target.member?.roleId);
+    const isMirror = isMirrorDefender(target.member);
+    // 镜像营地与真实营地共用 roleId，但挑战记录是独立的一份：
+    // 必须带 targetIsMirror:true 才能取到镜像营地当天的记录。
+    const response = await send("club_getdefenserecord",
+      isMirror ? { targetId: roleId, targetIsMirror: true } : { targetId: roleId },
+      10000);
     const targetRecords = response?.records || response?.body?.records || [];
     for (const record of targetRecords) {
-      records.push({ ...record, targetId: numberOr(target.member?.roleId) });
+      records.push({ ...record, targetId: roleId, targetIsMirror: isMirror });
     }
     if ((index + 1) % 10 === 0 || index + 1 === targets.length) {
       addLog(`挑战记录读取进度 ${index + 1}/${targets.length}`, "info");
@@ -670,7 +682,9 @@ export async function runCampMemberAttackStats({
     const roleId = numberOr(member?.roleId);
     // 已逐个目标读取了左侧“记录”所对应的协议数据；没有今天记录就是0次，
     // 不再使用 club.members 的累计攻打次数来推断目标难度。
-    const progress = progressMap.get(roleId) || { challengeCnt: 0, failCnt: 0 };
+    // 镜像营地与真实营地 roleId 相同，按 roleId|mirror 分别取各自的进度。
+    const progress = progressMap.get(campKey(roleId, isMirrorDefender(member))) ||
+      { challengeCnt: 0, failCnt: 0 };
     const challengeCnt = progress.challengeCnt;
     const failCnt = progress.failCnt;
     const difficultyState = getMemberDifficultyState(progress);

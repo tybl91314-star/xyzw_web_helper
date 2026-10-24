@@ -36,11 +36,14 @@
             :disabled="state.isRunning"
             data-testid="box-type-select"
           />
-          <n-select
+          <n-input-number
             v-model:value="number"
-            :options="numberOptions"
+            :min="1"
+            :max="10000"
+            :step="1"
+            size="small"
             :disabled="state.isRunning"
-            data-testid="box-number-select"
+            data-testid="box-number-input"
           />
         </div>
       </div>
@@ -118,6 +121,12 @@ const boxDataList = computed(() => {
       img: getImgPath("/box/bjbx.png"),
       count: roleInfo.value?.role?.items?.[2004]?.quantity || 0,
     },
+    {
+      type: "钻石宝箱",
+      itemId: 2005,
+      img: getImgPath("/box/zsbx.png"),
+      count: roleInfo.value?.role?.items?.[2005]?.quantity || 0,
+    },
   ];
 });
 
@@ -143,17 +152,10 @@ const typeOptions = [
   { label: "青铜宝箱", value: 2002 },
   { label: "黄金宝箱", value: 2003 },
   { label: "铂金宝箱", value: 2004 },
+  { label: "钻石宝箱", value: 2005 },
 ];
 
 const number = ref(10);
-const numberOptions = [
-  { label: "10", value: 10 },
-  { label: "100", value: 100 },
-  { label: "1000", value: 1000 },
-  { label: "2000", value: 2000 },
-  { label: "5000", value: 5000 },
-  { label: "10000", value: 10000 },
-];
 
 const state = ref({
   isRunning: false,
@@ -183,7 +185,7 @@ const handleBoxHelper = async () => {
 
   const tokenId = tokenStore.selectedToken.id;
   const selectedType = type.value;
-  const selectedNumber = number.value;
+  const selectedNumber = Math.max(1, Math.trunc(Number(number.value) || 0));
 
   state.value.isRunning = true;
   message.info("宝箱开启中");
@@ -223,6 +225,8 @@ const handleBoxHelper = async () => {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 6px;
 
     .item {
       display: flex;

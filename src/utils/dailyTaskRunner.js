@@ -75,6 +75,34 @@ export const BRONZE_CHEST_GOODS_ID = 1;
 export const PLATINUM_CHEST_GOODS_ID = 3;
 export const STORE_PURCHASE_UNLOCK_LEVEL = 4000;
 
+// 宝箱道具ID（游戏背包 items 键）
+export const BOX_ITEM_WOOD = 2001; // 木质宝箱
+export const BOX_ITEM_DIAMOND = 2005; // 钻石宝箱
+export const DAILY_OPEN_BOX_NEED = 3; // 日常任务「开启宝箱」需要的次数
+export const DAILY_OPEN_BOX_BATCH = 10; // 实测：≥10 必须 10 的倍数（400122）；不足 10 可"有几个开几个"
+
+export const BOX_ITEM_NAMES = Object.freeze({
+  2001: "木质宝箱",
+  2002: "青铜宝箱",
+  2003: "黄金宝箱",
+  2004: "铂金宝箱",
+  2005: "钻石宝箱",
+});
+
+// 从 role.items 读取某个道具的数量（items 结构：{ [itemId]: { quantity } }）
+export const getItemQuantity = (role, itemId) => {
+  const items = role?.items;
+  if (!items) return 0;
+  const entry = items[itemId] ?? items[String(itemId)];
+  if (entry === undefined || entry === null) return 0;
+  const quantity = Number(
+    typeof entry === "object"
+      ? (entry.quantity ?? entry.count ?? entry.num ?? 0)
+      : entry,
+  );
+  return Number.isFinite(quantity) ? quantity : 0;
+};
+
 export const canUseStorePurchaseList = (roleData) => {
   const levelId = Number(roleData?.levelId);
   return !Number.isFinite(levelId) || levelId >= STORE_PURCHASE_UNLOCK_LEVEL;
@@ -297,6 +325,159 @@ export class DailyTaskRunner {
       }
       throw error;
     }
+  }
+
+  /**
+   * 日常任务「开启宝箱 3 次」。
+   * 实测（2026-10-17 单次开箱测试）：
+   * - 数量 ≥10 时必须是 10 的倍数（10 成功、3 失败 400122）；
+   * - 库存不足 10 时可以「有几个开几个」（5 个全开成功，3/5 失败）。
+   * 执行顺序：
+   * 1) 钻石宝箱 ≥ 10 → 开 10 个（日常只需 3 次，一批即完成）；
+   * 2) 3 ≤ 钻石宝箱 < 10 → 全部开掉（有几个开几个）；
+   * 3) 钻石宝箱 < 3 → 用宝箱积分按「差额」补到 3 个即停（已有 1 个就只再抽 2 个），然后全部开掉；
+   * 4) 钻石不够 3 次 → 木质宝箱 ≥ 10 开 10 个，3~9 个全开；不足 3 个开了也完不成，直接不开；
+   * 5) 两种都不够 3 次 → 放弃该任务（不浪费箱子）。
+   */
+  async openDailyBoxes(tokenId) {
+    const batch = DAILY_OPEN_BOX_BATCH;
+    let role = await this.readDailyRole(tokenId);
+    let diamond = getItemQuantity(role, BOX_ITEM_DIAMOND);
+    let wood = getItemQuantity(role, BOX_ITEM_WOOD);
+    this.log(
+      `开箱任务：钻石宝箱 ${diamond} 个，木质宝箱 ${wood} 个（≥10 按 10 开，不足 10 有几个开几个）`,
+    );
+
+    // 只补「差额」：已有 1 个就只换到第 3 个为止（再抽 2 个即停），不重复凑满 3 个
+    if (diamond < DAILY_OPEN_BOX_NEED) {
+      const exchanged = await this.topUpDiamondBoxFromBoxPoint(
+        tokenId,
+        DAILY_OPEN_BOX_NEED - diamond,
+        role,
+      );
+      if (exchanged > 0) {
+        role = await this.readDailyRole(tokenId);
+        diamond = getItemQuantity(role, BOX_ITEM_DIAMOND);
+        wood = getItemQuantity(role, BOX_ITEM_WOOD);
+        this.log(`积分兑换完成，当前钻石宝箱 ${diamond} 个`);
+      }
+    }
+
+    // 开箱数量：≥10 按 10 的倍数开一批；不足 10 有几个开几个（实测允许）。
+    // 开箱失败只记 warning，不抛出，避免把整个日常任务链带崩。
+    const tryOpen = async (itemId, stock, label) => {
+      const amount = stock >= batch ? batch : stock;
+      if (amount <= 0) return false;
+      try {
+        await this.executeGameCommand(
+          tokenId,
+          "item_openbox",
+          { itemId, number: amount },
+          `开启${label} ${amount} 个`,
+        );
+        return true;
+      } catch (error) {
+        this.log(`开启${label} ${amount} 个失败：${error.message}`, "warning");
+        return false;
+      }
+    };
+
+    // 需要 3 次开箱，开几个算几次：优先钻石（≥3 个才够），否则木质（≥3 个够），
+    // 两种都不够 3 个时用两边合计凑够（先钻石后木质）。
+    if (diamond >= DAILY_OPEN_BOX_NEED) {
+      if (await tryOpen(BOX_ITEM_DIAMOND, diamond, "钻石宝箱")) return;
+      this.log("钻石宝箱开启失败，改为尝试木质宝箱", "warning");
+    } else if (diamond > 0) {
+      this.log(
+        `钻石宝箱只有 ${diamond} 个（不足 ${DAILY_OPEN_BOX_NEED} 次），改用木质宝箱`,
+        "warning",
+      );
+    } else {
+      this.log("没有钻石宝箱（积分兑换也没换到），改用木质宝箱", "warning");
+    }
+
+    if (wood >= DAILY_OPEN_BOX_NEED) {
+      if (await tryOpen(BOX_ITEM_WOOD, wood, "木质宝箱")) return;
+    } else if (wood > 0) {
+      this.log(
+        `木质宝箱只有 ${wood} 个（不足 ${DAILY_OPEN_BOX_NEED} 次），开了也完不成任务，不开`,
+        "warning",
+      );
+    }
+
+    this.log(
+      `钻石宝箱 ${diamond} 个、木质宝箱 ${wood} 个都不够 ${DAILY_OPEN_BOX_NEED} 次，跳过「开启宝箱」任务`,
+      "warning",
+    );
+  }
+
+  /**
+   * 用宝箱积分兑换开箱，补够缺的钻石宝箱就停（绝不一次把积分兑完）。
+   * 协议（2026-10-17 抓包）：item_claimboxpointreward {} → 响应 item_openboxresp，
+   * role.boxPoint 为兑换后剩余积分，reward[].itemId 为本次随机得到的宝箱。
+   * 返回本次实际获得的钻石宝箱个数。
+   */
+  async topUpDiamondBoxFromBoxPoint(tokenId, missingCount, role) {
+    if (missingCount <= 0) return 0;
+
+    let boxPoint = Number(role?.boxPoint ?? 0);
+    if (!Number.isFinite(boxPoint)) boxPoint = 0;
+    if (boxPoint <= 0) {
+      this.log("宝箱积分为 0，跳过积分兑换", "warning");
+      return 0;
+    }
+
+    let gained = 0;
+    let attempts = 0;
+    const MAX_ATTEMPTS = 100; // 防跑飞：单次任务最多兑换 100 次
+    this.log(`钻石宝箱还差 ${missingCount} 个，开始用宝箱积分（现有 ${boxPoint}）兑换`);
+
+    while (gained < missingCount && attempts < MAX_ATTEMPTS) {
+      if (this.callbacks?.shouldStop?.()) break;
+      attempts++;
+
+      let res;
+      try {
+        await this.prepareConnection(tokenId);
+        res = await this.tokenStore.sendMessageWithPromise(
+          tokenId,
+          "item_claimboxpointreward",
+          {},
+          8000,
+        );
+        await new Promise((resolve) =>
+          setTimeout(resolve, this.delaySettings.commandDelay),
+        );
+      } catch (error) {
+        this.log(`宝箱积分兑换失败，停止兑换: ${error.message}`, "warning");
+        break;
+      }
+
+      const rewards = Array.isArray(res?.reward) ? res.reward : [];
+      const boxNames = rewards
+        .map(
+          (item) =>
+            `${BOX_ITEM_NAMES[Number(item.itemId)] || item.itemId}×${item.value ?? 1}`,
+        )
+        .join("、");
+
+      const nextBoxPoint = Number(res?.role?.boxPoint);
+      if (Number.isFinite(nextBoxPoint)) boxPoint = nextBoxPoint;
+      if (rewards.some((item) => Number(item.itemId) === BOX_ITEM_DIAMOND)) {
+        gained++;
+      }
+
+      this.log(
+        `积分兑换第 ${attempts} 次：获得 ${boxNames || "未知奖励"}，剩余积分 ${boxPoint}（已得钻石宝箱 ${gained} 个）`,
+      );
+
+      if (!rewards.length) break; // 异常响应，避免死循环
+    }
+
+    if (attempts >= MAX_ATTEMPTS && gained < missingCount) {
+      this.log(`积分兑换达到上限 ${MAX_ATTEMPTS} 次，停止兑换`, "warning");
+    }
+    return gained;
   }
 
   async switchToFormationIfNeeded(tokenId, targetFormation, formationName) {
@@ -705,14 +886,8 @@ export class DailyTaskRunner {
 
     if (!isTaskCompleted(7) && settings.openBox) {
       taskList.push({
-        name: "开启木质宝箱",
-        execute: () =>
-          this.executeGameCommand(
-            tokenId,
-            "item_openbox",
-            { itemId: 2001, number: 10 },
-            "开启木质宝箱10个",
-          ),
+        name: "开箱任务（一批 10 个）",
+        execute: () => this.openDailyBoxes(tokenId),
       });
     }
 
