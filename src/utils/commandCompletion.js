@@ -28,6 +28,8 @@ const rules = {
   },
   task_claimdailyreward: {
     3500020: ["nothing_to_claim", "没有可领取的日活跃奖励，本次无需领取"],
+    // 2026-11-27 实测：领完当前可领的档位后，继续请求返回 200020（通用业务拒绝），等价于「没有更多可领」
+    200020: ["nothing_to_claim", "没有更多可领取的日活跃奖励"],
   },
   task_claimweekreward: {
     3500020: ["nothing_to_claim", "没有可领取的周活跃奖励，本次无需领取"],

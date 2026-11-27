@@ -33,6 +33,188 @@ const ACT_INVEST = {
   cmd: "autumn_useitem", // 投放协议命令（2026-09-27 抓包确认）
   paramsFn: (num) => ({ itemNum: num }), // 抓包格式 {"itemNum":1}
 };
+/**
+ * 江湖黑市 / 金砖商店（2026-10-24 抓包）：
+ * - 江湖黑市 = activityId 9，商品列表在 activity_get 的 activity.activity 数组里
+ *   （name = "江湖黑市"，data.goodsList: {title, price, limit, rewardList}，goodsIndex = 数组下标）
+ * - 金砖商店 = activityId 5，goodsIndex 0 = 金砖回馈（免费领 200 金砖）
+ * - 购买协议 = activity_buystoregoods {activityId, goodsIndex, buyNum:1}，
+ *   服务器 ack 以 activity_storenotify 推送返回，奖励经 syncrewardresp 同步
+ */
+const STORE_ITEM_NAMES = {
+  1001: "招募令",
+  1003: "进阶石",
+  1006: "精铁",
+  1011: "普通鱼竿",
+  1012: "黄金鱼竿",
+  1013: "珍珠",
+  1016: "晶石",
+  1022: "白玉",
+  1023: "彩玉",
+  1026: "扳手",
+  1033: "贝壳",
+  2001: "木质宝箱",
+  2002: "青铜宝箱",
+  2003: "黄金宝箱",
+  2004: "铂金宝箱",
+  2005: "钻石宝箱",
+  3007: "红色随机碎片",
+  3201: "红色万能碎片",
+  6001: "自选礼包",
+};
+
+const formatStoreReward = (reward) => {
+  if (!reward) return "";
+  const value = Number(reward.value || 0);
+  if (Number(reward.type) === 2) {
+    // type 2：货币。itemId 2 = 金砖，itemId 0 = 钻石
+    return Number(reward.itemId) === 0 ? `钻石×${value}` : `金砖×${value}`;
+  }
+  const name = STORE_ITEM_NAMES[Number(reward.itemId)] || `物品${reward.itemId}`;
+  return `${name}×${value}`;
+};
+
+const formatStoreRewardText = (rewardList) =>
+  (Array.isArray(rewardList) ? rewardList : [])
+    .map(formatStoreReward)
+    .filter(Boolean)
+    .join("，");
+
+/**
+ * 在 activity_get 响应里深度查找「活动数组」（元素带 data.goodsList）。
+ * 响应外层包装不固定（可能 res.activity.activity、res.body.activity.activity 等），
+ * 固定路径取不到就会导致商品列表为空，这里按结构探测最稳。
+ */
+const findActivityArray = (node, depth = 0) => {
+  if (!node || typeof node !== "object" || depth > 4) return null;
+  if (Array.isArray(node)) {
+    return node.some(
+      (item) =>
+        item && typeof item === "object" && item.data && Array.isArray(item.data.goodsList),
+    )
+      ? node
+      : null;
+  }
+  for (const key of Object.keys(node)) {
+    const found = findActivityArray(node[key], depth + 1);
+    if (found) return found;
+  }
+  return null;
+};
+
+/** 取 myStoreInfo[activityId].complete（记录每个 goodsIndex 是否已购买/已领取） */
+const findStoreComplete = (node, activityId, depth = 0) => {
+  if (!node || typeof node !== "object" || depth > 4) return null;
+  const storeInfo = node.myStoreInfo;
+  if (storeInfo && typeof storeInfo === "object") {
+    const info = storeInfo[String(activityId)] ?? storeInfo[activityId];
+    if (info && typeof info === "object") return info.complete || {};
+  }
+  for (const key of Object.keys(node)) {
+    const child = node[key];
+    if (!child || typeof child !== "object") continue;
+    const found = findStoreComplete(child, activityId, depth + 1);
+    if (found) return found;
+  }
+  return null;
+};
+
+/**
+ * 江湖黑市本期商品目录（写死，2026-10-24 抓包+截图确认）。
+ * 同期所有账号目录一致，goodsIndex = 服务端 goodsList 下标，直接按下标购买。
+ * inShop=false 的是接口里有但游戏客户端未上架的档位商品，不显示也不购买。
+ * 若以后活动改版目录变化，在这里同步修改即可。
+ */
+export const BLACK_MARKET_CATALOG = [
+  { index: 0, title: "黑市福利", price: 0, rewardText: "金砖×500" },
+  { index: 1, title: "黑市见面礼", price: 600, rewardText: "招募令×5，精铁×1000" },
+  { index: 2, title: "黑市惊喜礼", price: 1200, rewardText: "招募令×10，进阶石×2000" },
+  { index: 3, title: "初级黑市包", price: 2500, rewardText: "进阶石×6000", inShop: false },
+  { index: 4, title: "中级黑市包", price: 5000, rewardText: "木/铜/金/铂宝箱各×10" },
+  { index: 5, title: "高级黑市包", price: 8000, rewardText: "招募令×40，红色随机碎片×50", inShop: false },
+  { index: 6, title: "顶级鱼竿包", price: 12000, rewardText: "普通鱼竿×30，黄金鱼竿×30" },
+  { index: 7, title: "白玉黑市包", price: 2000, rewardText: "白玉×2000" },
+  { index: 8, title: "特级灵贝包", price: 25000, rewardText: "贝壳×10", inShop: false },
+  { index: 9, title: "养成补给包", price: 8000, rewardText: "晶石×2000，扳手×3000", inShop: false },
+];
+
+/**
+ * 黑市「采购清单」可选商品（2026-10-24 抓包确认 itemId）。
+ * 协议：store_setpurchase {purchaseCnt, purchaseItemList:[{itemId, discount}]}
+ * 含义：商品折扣不高于采购条件（discount）时，服务器自动采购该商品，折扣数字越小越便宜。
+ * - normalDiscount：黑市中该商品的正常折扣（清单里作为上限/参考）
+ * - defaultDiscount：打开设置时的默认采购条件（游戏内推荐值）
+ */
+export const BLACK_MARKET_PURCHASE_ITEMS = [
+  { itemId: 2002, title: "青铜宝箱", normalDiscount: 5, defaultDiscount: 4 },
+  { itemId: 2003, title: "黄金宝箱", normalDiscount: 8, defaultDiscount: 5, hint: "建议 5 折才买" },
+  { itemId: 2004, title: "铂金宝箱", normalDiscount: 8, defaultDiscount: 7 },
+  { itemId: 1001, title: "招募令", normalDiscount: 10, defaultDiscount: 5 },
+  { itemId: 1011, title: "普通鱼竿", normalDiscount: 8, defaultDiscount: 6 },
+  { itemId: 1012, title: "黄金鱼竿", normalDiscount: 8, defaultDiscount: 6 },
+  { itemId: 1022, title: "白玉", normalDiscount: 10, defaultDiscount: 6 },
+  { itemId: 1023, title: "彩玉", normalDiscount: 10, defaultDiscount: 6 },
+];
+
+/** 预计采购总次数：默认 2 次，服务端允许 1~15 次 */
+export const BLACK_MARKET_PURCHASE_DEFAULT_COUNT = 2;
+export const BLACK_MARKET_PURCHASE_MAX_COUNT = 15;
+
+/**
+ * 从 activity_get 响应中提取江湖黑市 / 金砖商店商品。
+ * - 江湖黑市（activityId 9）：goodsList 全量，并按上架名单打 inShop 标记
+ * - 金砖商店（activityId 5）：goodsIndex 0 = 金砖回馈（免费）
+ * - claimed：来自 myStoreInfo[id].complete[goodsIndex]，用于标记已购买/已领取
+ */
+export const parseStoreActivities = (res) => {
+  const arr = findActivityArray(res) || [];
+  const buildGoods = (act, complete = {}) => {
+    const goods = (act.data.goodsList || []).map((g, index) => ({
+      index,
+      title: String(g.title || `商品${index}`),
+      price: Number(g.price || 0),
+      limit: Number(g.limit || 1),
+      rewardText: formatStoreRewardText(g.rewardList),
+      claimed: Boolean(complete?.[index] ?? complete?.[String(index)] ?? false),
+      // 以写死目录为准判断是否上架；不在目录里的新商品默认按上架处理
+      inShop: BLACK_MARKET_CATALOG.some(
+        (c) => c.index === index && c.title === String(g.title || ""),
+      )
+        ? BLACK_MARKET_CATALOG.find((c) => c.index === index).inShop !== false
+        : true,
+    }));
+    return goods;
+  };
+
+  let marketGoods = [];
+  let goldShopGoods = [];
+  let marketActId = 9;
+  let goldShopActId = 5;
+  const seen = [];
+
+  for (const act of arr) {
+    if (!act || !Array.isArray(act?.data?.goodsList)) continue;
+    const id = Number(act.id);
+    const name = String(act.name || "");
+    seen.push(`${id}${name ? `(${name})` : ""}`);
+    const goods = buildGoods(act, findStoreComplete(res, id));
+    // 江湖黑市：优先按名字，兜底按活动 id 9
+    if (name.includes("江湖黑市") || (!marketGoods.length && id === 9)) {
+      if (!marketGoods.length) {
+        marketGoods = goods;
+        marketActId = id;
+      }
+    } else if (name.includes("金砖商店") || (!goldShopGoods.length && id === 5)) {
+      if (!goldShopGoods.length) {
+        goldShopGoods = goods;
+        goldShopActId = id;
+      }
+    }
+  }
+
+  return { marketGoods, goldShopGoods, marketActId, goldShopActId, seen };
+};
+
 
 /**
  * 开箱、钓鱼、招募类任务
@@ -2249,6 +2431,250 @@ export function createTasksItem(deps) {
     message.success("兑换码领取结束");
   };
 
+
+  /**
+   * 批量江湖黑市购买 + 金砖商店金砖回馈免费领取
+   * 免费项（黑市福利、金砖回馈）不进勾选项，直接自动领取；勾选项只放要花金砖的商品。
+   * @param {Object} options
+   * @param {number[]} options.marketIndexes 要购买的江湖黑市 goodsIndex 列表（付费项）
+   * @param {Array} options.marketGoods 江湖黑市商品信息（弹窗已拉取，含免费项与 claimed 状态）
+   * @param {Object|null} options.goldShopInfo 金砖商店 goldsIndex 0 商品信息（免费回馈）
+   * @param {number} [options.marketActId=9] 江湖黑市活动 id
+   * @param {number} [options.goldShopActId=5] 金砖商店活动 id
+   */
+  const batchBlackMarketPurchase = async ({
+    marketIndexes,
+    marketGoods = [],
+    goldShopInfo = null,
+    marketActId = 9,
+    goldShopActId = 5,
+  }) => {
+    const indexes = (Array.isArray(marketIndexes) ? marketIndexes : []).filter(
+      (v) => Number.isInteger(Number(v)),
+    );
+    // 免费项（黑市福利等 price 0）自动领取，不需勾选
+    const freeMarketGoods = marketGoods.filter(
+      (g) => Number(g.price) === 0 && !g.claimed,
+    );
+    const goldShopPending = !goldShopInfo?.claimed;
+    if (!indexes.length && !freeMarketGoods.length && !goldShopPending) {
+      message.warning("本期商品都已领取/购买过，没有可执行项");
+      return;
+    }
+    if (selectedTokens.value.length === 0) return;
+
+    // 购买失败的服务端返回码 → 易读文案（1100010 = 本期已购买过/限购已满，2026-10-24 实测）
+    const STORE_BUY_ERROR_HINTS = {
+      1100010: "本期已购买过（限购已满）",
+      400010: "金砖不足",
+      20002: "当前状态不可购买",
+      400340: "请求过于频繁，稍后重试",
+      200400: "请求过于频繁，稍后重试",
+    };
+    const describeBuyError = (error) => {
+      const raw = String(error?.message || error || "未知错误");
+      const matched = raw.match(/(\d{4,})/);
+      const code = matched ? Number(matched[1]) : NaN;
+      return STORE_BUY_ERROR_HINTS[code] || raw;
+    };
+
+    isRunning.value = true;
+    shouldStop.value = false;
+
+    selectedTokens.value.forEach((id) => {
+      tokenStatus.value[id] = "waiting";
+    });
+
+    const taskPromises = selectedTokens.value.map(async (tokenId) => {
+      if (shouldStop.value) return;
+
+      tokenStatus.value[tokenId] = "running";
+      const token = tokens.value.find((t) => t.id === tokenId);
+      const log = (text, type = "info") =>
+        addLog({
+          time: new Date().toLocaleTimeString(),
+          message: `${token.name} ${text}`,
+          type,
+        });
+
+      try {
+        const freePending = freeMarketGoods.length + (goldShopPending ? 1 : 0);
+        const total = indexes.length + freePending;
+        log(`=== 开始江湖黑市购买（付费 ${indexes.length} 项 + 免费 ${freePending} 项，共 ${total} 项） ===`);
+        await ensureConnection(tokenId);
+
+        let successCount = 0;
+        let skipCount = 0;
+        const buy = async (activityId, goodsIndex, title, rewardText, alreadyHint) => {
+          try {
+            await tokenStore.sendMessageWithPromise(
+              tokenId,
+              "activity_buystoregoods",
+              { activityId: Number(activityId), goodsIndex: Number(goodsIndex), buyNum: 1 },
+              8000,
+            );
+            successCount++;
+            log(`${title} 成功${rewardText ? `：${rewardText}` : ""}`, "success");
+            return true;
+          } catch (error) {
+            // 已购买/限购已满/金砖不足都属正常业务拒绝，跳过继续
+            skipCount++;
+            const hint = describeBuyError(error);
+            const alreadyBought = hint === STORE_BUY_ERROR_HINTS[1100010];
+            log(`${title} 跳过：${alreadyBought && alreadyHint ? alreadyHint : hint}`, "warning");
+            return false;
+          }
+        };
+
+        // 1) 免费黑市项直接领取（黑市福利等）
+        for (const goods of freeMarketGoods) {
+          if (shouldStop.value) break;
+          await buy(
+            marketActId,
+            goods.index,
+            `江湖黑市·${goods.title}（免费）`,
+            goods.rewardText,
+            "本期已领取过",
+          );
+          await new Promise((r) => setTimeout(r, 400));
+        }
+
+        // 2) 勾选的付费商品逐个购买（已购满/金砖不足属业务拒绝，跳过继续）
+        for (const index of indexes) {
+          if (shouldStop.value) break;
+          const goods = marketGoods.find((g) => Number(g.index) === Number(index));
+          const title = goods ? goods.title : `商品${index}`;
+          await buy(
+            marketActId,
+            index,
+            `江湖黑市·${title}${goods && goods.price > 0 ? `（${goods.price} 金砖）` : ""}`,
+            goods?.rewardText,
+          );
+          await new Promise((r) => setTimeout(r, 500));
+        }
+
+        // 3) 金砖商店金砖回馈免费领取（goodsIndex 0，已经领过则跳过）
+        if (!shouldStop.value) {
+          if (goldShopInfo?.claimed) {
+            log("金砖回馈本期已领取过，跳过");
+          } else {
+            await buy(
+              goldShopActId,
+              0,
+              "金砖商店·金砖回馈（免费）",
+              goldShopInfo?.rewardText || "金砖×200",
+              "本期已领取过",
+            );
+          }
+        }
+
+        log(
+          `江湖黑市购买完成：成功 ${successCount} 项${skipCount ? `，跳过 ${skipCount} 项` : ""}`,
+          successCount > 0 ? "success" : "warning",
+        );
+        tokenStatus.value[tokenId] = "completed";
+      } catch (error) {
+        console.error(error);
+        tokenStatus.value[tokenId] = "failed";
+        log(`江湖黑市购买失败: ${error.message}`, "error");
+      } finally {
+        tokenStore.closeWebSocketConnection(tokenId);
+        releaseConnectionSlot();
+      }
+    });
+
+    await Promise.all(taskPromises);
+
+    isRunning.value = false;
+    currentRunningTokenId.value = null;
+    message.success("江湖黑市购买结束");
+  };
+
+  /**
+   * 批量设置黑市「采购清单」（游戏内采购清单设置，按账号保存在服务端）。
+   * 协议：store_setpurchase {purchaseCnt, purchaseItemList:[{itemId, discount}]}
+   * 响应：store_setpurchaseresp（原样回显清单）
+   * @param {Object} options
+   * @param {Array<{itemId:number, discount:number}>} options.items 采购商品与折扣条件
+   * @param {number} [options.purchaseCnt=2] 预计采购总次数（1~15）
+   */
+  const batchSetBlackMarketPurchaseList = async ({ items = [], purchaseCnt = 2 } = {}) => {
+    const list = (Array.isArray(items) ? items : [])
+      .map((it) => ({
+        itemId: Number(it?.itemId),
+        discount: Number(it?.discount),
+      }))
+      .filter(
+        (it) =>
+          Number.isFinite(it.itemId) &&
+          it.itemId > 0 &&
+          Number.isFinite(it.discount) &&
+          it.discount > 0,
+      );
+    const cnt = Math.min(
+      BLACK_MARKET_PURCHASE_MAX_COUNT,
+      Math.max(1, Math.round(Number(purchaseCnt) || BLACK_MARKET_PURCHASE_DEFAULT_COUNT)),
+    );
+    if (!list.length) {
+      message.warning("请至少保留一项采购商品");
+      return;
+    }
+    if (selectedTokens.value.length === 0) return;
+
+    const summary = list
+      .map((it) => {
+        const meta = BLACK_MARKET_PURCHASE_ITEMS.find((x) => x.itemId === it.itemId);
+        return `${meta?.title || `物品${it.itemId}`} ${it.discount} 折`;
+      })
+      .join("、");
+
+    isRunning.value = true;
+    shouldStop.value = false;
+
+    selectedTokens.value.forEach((id) => {
+      tokenStatus.value[id] = "waiting";
+    });
+
+    const taskPromises = selectedTokens.value.map(async (tokenId) => {
+      if (shouldStop.value) return;
+
+      tokenStatus.value[tokenId] = "running";
+      const token = tokens.value.find((t) => t.id === tokenId);
+      const log = (text, type = "info") =>
+        addLog({
+          time: new Date().toLocaleTimeString(),
+          message: `${token.name} ${text}`,
+          type,
+        });
+
+      try {
+        log(`=== 开始设置黑市采购清单（${list.length} 项，预计采购 ${cnt} 次） ===`);
+        await ensureConnection(tokenId);
+        await tokenStore.sendMessageWithPromise(
+          tokenId,
+          "store_setpurchase",
+          { purchaseCnt: cnt, purchaseItemList: list },
+          10000,
+        );
+        log(`黑市采购清单设置成功：${summary}，预计采购 ${cnt} 次`, "success");
+        tokenStatus.value[tokenId] = "completed";
+      } catch (error) {
+        console.error(error);
+        tokenStatus.value[tokenId] = "failed";
+        log(`黑市采购清单设置失败：${error.message}`, "error");
+      } finally {
+        tokenStore.closeWebSocketConnection(tokenId);
+        releaseConnectionSlot();
+      }
+    });
+
+    await Promise.all(taskPromises);
+
+    isRunning.value = false;
+    currentRunningTokenId.value = null;
+    message.success("黑市采购清单设置完成");
+  };
+
   return {
     batchOpenBox,
     batchOpenBoxByPoints,
@@ -2265,5 +2691,7 @@ export function createTasksItem(deps) {
     batchClaimPeachTasks,
     batchGenieSweep,
     batchClaimCdkey,
+    batchBlackMarketPurchase,
+    batchSetBlackMarketPurchaseList,
   };
 }

@@ -23,12 +23,64 @@ export const CAMP_DIFFICULTY_OPTIONS = [
   { label: "炼狱", value: 3 },
 ];
 
+// 区域 = 营地格位 1~10 / 11~20 / 21~30
+export const CAMP_REGION_OPTIONS = [
+  { label: "区域1", value: 1 },
+  { label: "区域2", value: 2 },
+  { label: "区域3", value: 3 },
+];
+
+// 身份 = 每个区域内的格位身份，与 identityForNode / 营地战报一致：1统帅 / 2骁将 / 3先锋
+export const CAMP_IDENTITY_OPTIONS = [
+  { label: "统帅", value: 1 },
+  { label: "骁将", value: 2 },
+  { label: "先锋", value: 3 },
+];
+
+// 排序维度本身的先后顺序（例如“先看区域”还是“先看身份”）。
+// 敌方战力固定排在最后且不可移除，作为同一优先级内的最终比较项。
+export const CAMP_DIMENSION_OPTIONS = [
+  { label: "区域", value: "region" },
+  { label: "身份", value: "identity" },
+  { label: "难度", value: "difficulty" },
+  { label: "敌方战力", value: "power", pinned: true },
+];
+
+export const CAMP_DIMENSION_KEYS = CAMP_DIMENSION_OPTIONS.map((option) => option.value);
+
+export const CAMP_DIMENSION_LABELS = Object.fromEntries(
+  CAMP_DIMENSION_OPTIONS.map((option) => [option.value, option.label]),
+);
+
+export const CAMP_PINNED_DIMENSION = "power";
+
+/**
+ * 归一化维度顺序：
+ * 1) 只保留合法且不重复的筛选维度，可缺省（缺省 = 该维度不参与排序）；
+ * 2) 「敌方战力」始终补在最后，不允许被移除或提前。
+ */
+export const normalizeDimensionOrder = (value) => {
+  const result = [];
+  for (const item of Array.isArray(value) ? value : []) {
+    const key = String(item);
+    if (CAMP_DIMENSION_KEYS.includes(key) &&
+      key !== CAMP_PINNED_DIMENSION &&
+      !result.includes(key)) {
+      result.push(key);
+    }
+  }
+  result.push(CAMP_PINNED_DIMENSION);
+  return result;
+};
+
 export const DEFAULT_CAMP_ATTACK_SETTINGS = Object.freeze({
-  maxAttacks: 10,
-  regionPriority: "321",
-  targetDifficulty: 1,
-  sparringCount: 10,
-  winRateThreshold: 40,
+  regionPriority: [2],
+  identityPriority: [3, 2, 1],
+  difficultyPriority: [1, 2, 3],
+  // 默认只让「区域 > 敌方战力」参与排序；身份/难度默认只用于筛选范围，
+  // 需要按身份或难度排序时，在界面点「+ 身份」「+ 难度」加进维度顺序即可。
+  dimensionOrder: ["region", "power"],
+  consecutiveFailLimit: 3,
 });
 
 const numberOr = (value, fallback = 0) => {
@@ -44,17 +96,148 @@ export const mapEntries = (value) => {
   return [];
 };
 
-export const normalizeRegionPriority = (value) => {
-  const result = [];
-  for (const digit of String(value || "")) {
-    const region = Number(digit);
-    if (region >= 1 && region <= 3 && !result.includes(region)) result.push(region);
+/**
+ * 敌方战力缓存。
+ * club_getinfo 的 oppoMap.defenders 只下发 roleId / defeated / challengeCnt / failCnt
+ * 等战斗字段（客户端渲染营地格位也只用这些），**不含战力**，所以战力必须另取：
+ * club_gettargetteam { targetId } → roleBattleTeam.battleTeam 每个上阵槽位的 power 之和。
+ * 同一俱乐部的多个账号面对的是同一批敌方格位，因此用进程内缓存（30 分钟）共用，
+ * 避免每个账号都重复查询一次。
+ */
+const CAMP_POWER_CACHE_TTL = 30 * 60 * 1000;
+const campPowerCache = new Map();
+
+export const getCachedCampPower = (roleId) => {
+  const id = numberOr(roleId);
+  if (!id) return 0;
+  const hit = campPowerCache.get(id);
+  if (!hit) return 0;
+  if (Date.now() - hit.at > CAMP_POWER_CACHE_TTL) {
+    campPowerCache.delete(id);
+    return 0;
   }
-  for (const region of [3, 2, 1]) {
-    if (!result.includes(region)) result.push(region);
-  }
-  return result;
+  return hit.power;
 };
+
+export const setCachedCampPower = (roleId, power) => {
+  const id = numberOr(roleId);
+  const value = numberOr(power);
+  if (!id || value <= 0) return;
+  campPowerCache.set(id, { power: value, at: Date.now() });
+};
+
+export const clearCampPowerCache = () => campPowerCache.clear();
+
+const unwrapRespBody = (response) => {
+  const body = response?.body ?? response ?? {};
+  if (body && typeof body === "object") {
+    const keys = Object.keys(body);
+    // 少数协议层会把结果再包一层 xxxresp
+    if (keys.length === 1 && /resp$/i.test(keys[0])) return body[keys[0]] ?? {};
+  }
+  return body;
+};
+
+const pickSlotPower = (slot) =>
+  numberOr(
+    slot?.power ?? slot?.powerValue ?? slot?.s_power ?? slot?.custom?.s_power,
+  );
+
+/** 从 club_gettargetteamresp 中取敌方总战力（上阵槽位 power 之和，兜底 totalPower） */
+export const extractTargetTeamPower = (response) => {
+  const body = unwrapRespBody(response);
+  const team =
+    body?.roleBattleTeam ?? body?.roleTeam ?? body?.targetTeam ?? body?.team ?? body;
+  const slots = team?.battleTeam ?? team?.team ?? team?.slots ?? body?.battleTeam;
+  const list = Array.isArray(slots)
+    ? slots
+    : slots && typeof slots === "object"
+      ? Object.values(slots)
+      : [];
+  let sum = 0;
+  for (const slot of list) sum += pickSlotPower(slot);
+  if (sum > 0) return sum;
+  const direct = numberOr(
+    team?.totalPower ?? body?.totalPower ?? team?.power ?? body?.power,
+  );
+  if (direct > 0) return direct;
+  return numberOr(team?.role?.power ?? team?.role?.s_power);
+};
+
+/**
+ * 批量补齐敌方战力（只查缓存里没有的 roleId）。
+ * 失败的目标记进 failedSet，避免同一次运行里反复重试。
+ */
+export const fetchCampTargetPowers = async ({
+  targets = [],
+  send,
+  shouldStop = () => false,
+  failedSet,
+  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+}) => {
+  let fetched = 0;
+  let cached = 0;
+  let failed = 0;
+  let lastError = "";
+  for (const target of targets) {
+    const roleId = numberOr(target?.member?.roleId ?? target?.roleId);
+    if (!roleId) continue;
+    if (getCachedCampPower(roleId)) {
+      cached += 1;
+      continue;
+    }
+    if (failedSet?.has(roleId)) continue;
+    if (shouldStop()) break;
+    let power = 0;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const response = await send("club_gettargetteam", { targetId: roleId }, 8000);
+        power = extractTargetTeamPower(response);
+        if (power > 0) break;
+        lastError = "响应中未解析到战力";
+      } catch (error) {
+        lastError = error?.message || String(error);
+      }
+      if (attempt === 0) await sleep(1000);
+    }
+    if (power > 0) {
+      setCachedCampPower(roleId, power);
+      fetched += 1;
+    } else {
+      failed += 1;
+      failedSet?.add(roleId);
+    }
+    await sleep(120);
+  }
+  return { fetched, cached, failed, lastError };
+};
+
+/**
+ * 归一化优先级数组：只保留合法且不重复的值，保持选择顺序。
+ * 兼容旧版把区域优先级存成字符串（如 "321"）。
+ */
+export const normalizePriorityList = (value, allowed = [1, 2, 3], fallback = []) => {
+  const source = Array.isArray(value)
+    ? value
+    : typeof value === "string"
+      ? value.split("")
+      : [];
+  const result = [];
+  for (const item of source) {
+    const numeric = Number(item);
+    if (
+      Number.isFinite(numeric) &&
+      allowed.includes(numeric) &&
+      !result.includes(numeric)
+    ) {
+      result.push(numeric);
+    }
+  }
+  return result.length ? result : [...fallback];
+};
+
+export const normalizeRegionPriority = (value) =>
+  normalizePriorityList(value, [1, 2, 3], [3, 2, 1]);
 
 export const getMemberDifficultyState = (member) => {
   if (!member) return { difficulty: 0, remainingHp: 0 };
@@ -266,6 +449,71 @@ export const listOpponentTargets = (club, now = new Date()) => {
     .map(([nodeId, member]) => ({ nodeId: numberOr(nodeId), member }))
     .filter(({ nodeId, member }) => nodeId > 0 && numberOr(member?.roleId) > 0)
     .sort((a, b) => a.nodeId - b.nodeId);
+};
+
+/**
+ * 生成「一键攻打」目标队列：
+ * 1) 只保留所选区域 / 身份 / 难度的目标；
+ * 2) 按「维度顺序」依次比较 区域 / 身份 / 难度 的优先级
+ *    （维度顺序可配，例如先区域后身份，或先身份后区域）；
+ * 3) 三个维度都相同时按敌方战力从低到高，最后按格位号稳定排序。
+ */
+export const buildCampTargetQueue = ({
+  targets,
+  regionPriority = [],
+  identityPriority = [],
+  difficultyPriority = [],
+  dimensionOrder = CAMP_DIMENSION_KEYS,
+}) => {
+  const rankByDimension = {
+    region: new Map((regionPriority || []).map((value, index) => [value, index])),
+    identity: new Map((identityPriority || []).map((value, index) => [value, index])),
+    difficulty: new Map((difficultyPriority || []).map((value, index) => [value, index])),
+  };
+  const order = normalizeDimensionOrder(dimensionOrder);
+  return (targets || [])
+    .map(({ nodeId, member }) => {
+      const difficulty = getMemberDifficultyState(member).difficulty;
+      const roleId = numberOr(member?.roleId);
+      return {
+        nodeId: numberOr(nodeId),
+        member,
+        roleId,
+        name: member?.name || String(roleId || ""),
+        region: regionForNode(nodeId),
+        identity: identityForNode(nodeId),
+        difficulty,
+        // 镜像营地和真实营地共用 roleId，攻打时必须回传 mirror 标记，
+        // 否则服务器会以「目标状态已变化 13000070」拒绝。
+        mirror: isMirrorDefender(member),
+        // 格位数据本身没有战力，先看缓存（由 club_gettargetteam 补齐）
+        power:
+          numberOr(member?.power ?? member?.custom?.s_power) ||
+          getCachedCampPower(roleId),
+      };
+    })
+    .filter((target) => !target.member?.defeated)
+    // 范围由三个优先级列表决定（与是否参与排序无关）
+    .filter((target) => rankByDimension.region.has(target.region) &&
+      rankByDimension.identity.has(target.identity) &&
+      rankByDimension.difficulty.has(target.difficulty))
+    .sort((a, b) => {
+      for (const key of order) {
+        if (key === CAMP_PINNED_DIMENSION) {
+          // 战力未知的排最后（避免把查不到战力的强敌排到最前面），
+          // 双方都未知时保持后面的格位号顺序
+          const left = a.power > 0 ? a.power : Number.POSITIVE_INFINITY;
+          const right = b.power > 0 ? b.power : Number.POSITIVE_INFINITY;
+          const diff = left - right;
+          if (diff) return diff;
+          continue;
+        }
+        const rank = rankByDimension[key];
+        const diff = rank.get(a[key]) - rank.get(b[key]);
+        if (diff) return diff;
+      }
+      return a.nodeId - b.nodeId;
+    });
 };
 
 const normalizeCampTargets = (defenders, memberByRoleId = new Map()) => mapEntries(defenders)
@@ -889,9 +1137,6 @@ const normalizeBattleWin = (value, result) => {
   return null;
 };
 
-const getLatestTarget = (state, nodeId) =>
-  listOpponentTargets(state.club).find((target) => target.nodeId === nodeId);
-
 export async function runCampAttackForAccount({
   tokenId,
   roleId,
@@ -902,23 +1147,43 @@ export async function runCampAttackForAccount({
   delay = async () => {},
 }) {
   const config = {
-    ...DEFAULT_CAMP_ATTACK_SETTINGS,
-    ...settings,
-    maxAttacks: Math.max(1, Math.min(DAILY_ATTACK_LIMIT, numberOr(settings?.maxAttacks, 10))),
-    sparringCount: Math.max(1, Math.min(100, numberOr(settings?.sparringCount, 10))),
-    targetDifficulty: Math.max(1, Math.min(3, numberOr(settings?.targetDifficulty, 1))),
-    winRateThreshold: Math.max(0, Math.min(100, numberOr(settings?.winRateThreshold, 40))),
+    regionPriority: normalizePriorityList(
+      settings?.regionPriority,
+      [1, 2, 3],
+      [...DEFAULT_CAMP_ATTACK_SETTINGS.regionPriority],
+    ),
+    identityPriority: normalizePriorityList(
+      settings?.identityPriority,
+      [1, 2, 3],
+      [...DEFAULT_CAMP_ATTACK_SETTINGS.identityPriority],
+    ),
+    difficultyPriority: normalizePriorityList(
+      settings?.difficultyPriority,
+      [1, 2, 3],
+      [...DEFAULT_CAMP_ATTACK_SETTINGS.difficultyPriority],
+    ),
+    dimensionOrder: normalizeDimensionOrder(settings?.dimensionOrder),
+    consecutiveFailLimit: Math.max(
+      1,
+      Math.min(10, numberOr(settings?.consecutiveFailLimit, 3)),
+    ),
   };
-  const requiredWinRate = config.winRateThreshold / 100;
   let state = getClubPayload(await send("club_getinfo", {}, 10000));
   const initialProgress = getCurrentAttackProgress(state.siege, new Date(), roleId);
-  const allowedAttempts = Math.min(
-    config.maxAttacks,
-    Math.max(0, DAILY_ATTACK_LIMIT - initialProgress.attackCnt),
-  );
+  // 攻打次数只由游戏每日上限与今日已用次数决定（成功 3 次后自动提前结束）
+  const allowedAttempts = Math.max(0, DAILY_ATTACK_LIMIT - initialProgress.attackCnt);
   if (allowedAttempts <= 0 || initialProgress.aSuccessCnt >= DAILY_SUCCESS_LIMIT) {
-    addLog("今日营地攻打次数或成功次数已用完", "success");
-    return { performed: 0, successes: 0, simulations: 0 };
+    addLog(
+      `今日营地已攻打 ${initialProgress.attackCnt}/${DAILY_ATTACK_LIMIT} 次、成功 ${initialProgress.aSuccessCnt}/${DAILY_SUCCESS_LIMIT} 次，次数或成功次数已用完`,
+      "success",
+    );
+    return {
+      performed: 0,
+      successes: 0,
+      simulations: 0,
+      switched: 0,
+      aSuccessCnt: initialProgress.aSuccessCnt,
+    };
   }
   if (shouldReserveCampAttemptsForAirdrop(initialProgress)) {
     const quota = getCampRemainingQuota(initialProgress);
@@ -926,15 +1191,134 @@ export async function runCampAttackForAccount({
       `今日剩余攻打 ${quota.remainingAttacks} 次、还差 ${quota.remainingSuccesses} 次成功，已停止普通攻打并保留次数给空投`,
       "success",
     );
-    return { performed: 0, successes: 0, simulations: 0 };
+    return {
+      performed: 0,
+      successes: 0,
+      simulations: 0,
+      switched: 0,
+      aSuccessCnt: initialProgress.aSuccessCnt,
+    };
   }
   const teamResponse = await send("role_getroleinfo", {}, 10000);
   const teamSetParams = buildClubTeamSetParams(teamResponse);
+
+  const labelOf = (options, value) =>
+    options.find((option) => option.value === value)?.label || String(value);
+  const joinLabels = (options, values) =>
+    (values || []).map((value) => labelOf(options, value)).join(" > ");
+  addLog(
+    `今日已攻打 ${initialProgress.attackCnt}/${DAILY_ATTACK_LIMIT} 次、成功 ${initialProgress.aSuccessCnt}/${DAILY_SUCCESS_LIMIT} 次，本次最多还能打 ${allowedAttempts} 次（打出 3 次成功后提前结束）`,
+    "info",
+  );
+  addLog(
+    `目标筛选：区域 ${joinLabels(CAMP_REGION_OPTIONS, config.regionPriority)}；身份 ${joinLabels(CAMP_IDENTITY_OPTIONS, config.identityPriority)}；难度 ${joinLabels(CAMP_DIFFICULTY_OPTIONS, config.difficultyPriority)}`,
+    "info",
+  );
+  addLog(
+    `排序方式：${config.dimensionOrder.map((key) => CAMP_DIMENSION_LABELS[key]).join(" > ")}${config.dimensionOrder.length < 4 ? "（未列出的维度只筛选范围）" : ""}；连续失败 ${config.consecutiveFailLimit} 次换目标`,
+    "info",
+  );
+  // 配置快照：日志与界面不一致时，用这一行核对本次真正使用的设置
+  addLog(
+    `设置快照：维度顺序[${config.dimensionOrder.join(", ")}]；区域[${config.regionPriority.join(", ")}]；身份[${config.identityPriority.join(", ")}]；难度[${config.difficultyPriority.join(", ")}]`,
+    "info",
+  );
+
+  const allTargets = listOpponentTargets(state.club);
+  const buildQueue = (targets) =>
+    buildCampTargetQueue({
+      targets,
+      regionPriority: config.regionPriority,
+      identityPriority: config.identityPriority,
+      difficultyPriority: config.difficultyPriority,
+      dimensionOrder: config.dimensionOrder,
+    });
+  let queue = buildQueue(allTargets);
+  // 格位数据不含战力，先给本次要比较的目标补齐战力再排序，
+  // 否则「敌方战力从低到高」会退化成格位号顺序。
+  // 查询失败的目标记入 powerFailed，本次运行不再重复请求。
+  const powerFailed = new Set();
+  let powerStats = { fetched: 0, cached: 0, failed: 0, lastError: "" };
+  if (queue.length && config.dimensionOrder.includes(CAMP_PINNED_DIMENSION)) {
+    const missing = queue.filter((target) => !(numberOr(target.power) > 0));
+    if (missing.length) {
+      powerStats = await fetchCampTargetPowers({
+        targets: missing,
+        send,
+        shouldStop,
+        failedSet: powerFailed,
+      });
+      queue = buildQueue(allTargets);
+      if (powerStats.fetched || powerStats.failed) {
+        addLog(
+          `敌方战力查询：新查 ${powerStats.fetched} 个、缓存命中 ${powerStats.cached} 个${powerStats.failed ? `、失败 ${powerStats.failed} 个（${powerStats.lastError || "未知原因"}，失败的目标排在最后）` : ""}`,
+          powerStats.failed ? "warning" : "info",
+        );
+      }
+    } else {
+      powerStats.cached = queue.length;
+    }
+  }
+  // 被排除的目标要逐个说明原因，避免“战力低却没排前面”这类误判：
+  // 已无法挑战（defeated）的格位不参与排序，也不会被攻打。
+  const regionSet = new Set(config.regionPriority);
+  const identitySet = new Set(config.identityPriority);
+  const difficultySet = new Set(config.difficultyPriority);
+  const queuedNodes = new Set(queue.map((target) => target.nodeId));
+  const excludedDetails = allTargets
+    .filter((target) => !queuedNodes.has(numberOr(target.nodeId)))
+    .map((target) => {
+      const name = target.member?.name || numberOr(target.member?.roleId);
+      const region = regionForNode(target.nodeId);
+      const identity = identityForNode(target.nodeId);
+      if (target.member?.defeated) return `${name}(已击败)`;
+      if (!regionSet.has(region)) return `${name}(区域${region}不在所选)`;
+      if (!identitySet.has(identity)) {
+        return `${name}(${labelOf(CAMP_IDENTITY_OPTIONS, identity)}不在所选)`;
+      }
+      const difficulty = getMemberDifficultyState(target.member).difficulty;
+      if (!difficultySet.has(difficulty)) {
+        return `${name}(${labelOf(CAMP_DIFFICULTY_OPTIONS, difficulty)}不在所选)`;
+      }
+      return `${name}(未知原因)`;
+    });
+  if (!queue.length) {
+    addLog(
+      `没有符合所选区域/身份/难度的目标${excludedDetails.length ? `，已排除：${excludedDetails.join("、")}` : ""}，跳过玩家攻打`,
+      "warning",
+    );
+    return {
+      performed: 0,
+      successes: 0,
+      simulations: 0,
+      switched: 0,
+      aSuccessCnt: initialProgress.aSuccessCnt,
+    };
+  }
+  const formatPower = (value) => {
+    const number = numberOr(value);
+    if (!number) return "战力未知";
+    return number >= 10000 ? `${(number / 10000).toFixed(0)}万` : String(number);
+  };
+  const describeTarget = (target) =>
+    `区域${target.region}${labelOf(CAMP_IDENTITY_OPTIONS, target.identity)}${labelOf(CAMP_DIFFICULTY_OPTIONS, target.difficulty)}·${target.mirror ? "[镜像]" : ""}${target.name}(${formatPower(target.power)})`;
+  addLog(
+    `共 ${queue.length} 个可打目标，顺序：${queue.slice(0, 10).map(describeTarget).join(" → ")}${queue.length > 10 ? ` → ...（共 ${queue.length} 个）` : ""}`,
+    "info",
+  );
+  if (excludedDetails.length) {
+    addLog(
+      `已排除 ${excludedDetails.length} 个：${excludedDetails.slice(0, 10).join("、")}${excludedDetails.length > 10 ? "…" : ""}`,
+      "info",
+    );
+  }
+
   let performed = 0;
   let successes = 0;
-  let simulations = 0;
-  const observations = [];
-  const abandonedTargets = new Set();
+  let switched = 0;
+  // 每个目标的连续失败次数；达到阈值后放弃该目标，重新按优先级取下一个
+  const failureStreak = new Map();
+  const abandoned = new Set();
   const canContinue = () => {
     const progress = getCurrentAttackProgress(state.siege, new Date(), roleId);
     return !shouldStop() && performed < allowedAttempts &&
@@ -946,136 +1330,116 @@ export async function runCampAttackForAccount({
     state = getClubPayload(await send("club_getinfo", {}, 10000));
     return state;
   };
-  const formallyAttack = async (nodeId) => {
-    let staleRetries = 0;
-    let consecutiveLosses = 0;
-    while (canContinue()) {
-      // 第一次使用切磋结束后刚刷新的状态；后续循环使用上一次正式攻打后
-      // 刷新的状态，避免在一次攻打前连续查询两遍。
-      const target = getLatestTarget(state, nodeId);
-      if (!target || target.member?.defeated) break;
-      const difficulty = getMemberDifficultyState(target.member).difficulty;
-      if (difficulty !== config.targetDifficulty) {
-        addLog(
-          `${target.member.name || target.member.roleId} 当前难度已变为${CAMP_DIFFICULTY_OPTIONS[difficulty - 1]?.label || difficulty}，与指定难度不符，跳过攻打`,
-          "info",
-        );
-        break;
-      }
-      let response;
-      try {
-        response = await send("club_attack", {
-          nodeId,
-          targetId: numberOr(target.member.roleId),
-          challengeCnt: numberOr(target.member.challengeCnt),
-          failCnt: numberOr(target.member.failCnt),
-          useItem: false,
-          teamSetParams,
-        }, 20000);
-      } catch (error) {
-        if (/13000070/.test(error?.message || "") && staleRetries < 2) {
-          staleRetries++;
-          addLog("目标刚被同俱乐部其他账号攻打，已刷新真实状态后继续", "info");
-          await refreshState();
-          continue;
-        }
-        throw error;
-      }
-      staleRetries = 0;
-      performed++;
-      const battleResult = extractBattleResult(response);
-      const won = normalizeBattleWin(battleResult?.isWin, battleResult);
-      if (won === null) {
-        await refreshState();
-        throw new Error("正式攻打响应缺少战斗结果，已刷新服务器状态并停止该账号");
-      }
-      if (won) {
-        successes++;
-        consecutiveLosses = 0;
-      } else {
-        consecutiveLosses++;
-      }
-      addLog(
-        `区域${regionForNode(nodeId)} ${target.member.name || target.member.roleId} 正式攻打${won ? "胜利" : "失败"}（本次 ${performed}/${allowedAttempts}）`,
-        won ? "success" : "warning",
-      );
-      await refreshState();
-      await delay();
-      if (consecutiveLosses >= 3) {
-        abandonedTargets.add(nodeId);
-        addLog(
-          `${target.member.name || target.member.roleId} 正式攻打已连续失败3次，切换下一个目标重新切磋`,
-          "warning",
-        );
-        break;
-      }
-    }
-  };
+  const pickNextTarget = () => buildQueue(listOpponentTargets(state.club))
+    .filter((target) => !abandoned.has(target.nodeId))[0];
 
-  for (const region of normalizeRegionPriority(config.regionPriority)) {
-    if (!canContinue()) break;
-    const targets = listOpponentTargets(state.club)
-      .filter((target) => regionForNode(target.nodeId) === region)
-      .filter((target) => !target.member?.defeated);
-    addLog(`开始检查区域${region}，共 ${targets.length} 个目标待核对难度`, "info");
-    for (const originalTarget of targets) {
-      if (!canContinue()) break;
-      // 切磋前先读一次真实难度；不符合时不浪费任何切磋次数。
-      await refreshState();
-      const target = getLatestTarget(state, originalTarget.nodeId);
-      if (!target || target.member?.defeated) continue;
-      const difficultyBeforeSparring = getMemberDifficultyState(target.member).difficulty;
-      if (difficultyBeforeSparring !== config.targetDifficulty) continue;
-      let simulation;
-      try {
-        simulation = await simulateCampTarget({
-          targetId: target.member.roleId,
-          count: config.sparringCount,
-          shouldStop,
-          sendPvp: (targetId) => send("fight_startpvp", { targetId }, 15000),
-        });
-      } catch (error) {
-        addLog(`${target.member.name || target.member.roleId} 切磋失败：${error.message}`, "warning");
-        continue;
-      }
-      simulations += simulation.attempts;
-      observations.push({ nodeId: target.nodeId, winRate: simulation.winRate });
-      addLog(
-        `${target.member.name || target.member.roleId} 切磋 ${simulation.attempts} 次，胜率 ${(simulation.winRate * 100).toFixed(0)}%（阈值 ${config.winRateThreshold}%）${simulation.earlyStopped ? "（连续输5次，按0%）" : ""}`,
-        simulation.winRate >= requiredWinRate ? "success" : "info",
-      );
-      if (simulation.winRate >= requiredWinRate) {
-        // 切磋可能持续一段时间，准备正式攻打时必须再次检查目标难度。
+  let staleRetries = 0;
+  let staleSkips = 0;
+  while (canContinue() && successes < DAILY_SUCCESS_LIMIT) {
+    // 每次攻打前按最新状态重新排序：目标难度会随成功次数变化，
+    // 优先级更高的普通目标应当排到已经变困难的目标前面。
+    let target = pickNextTarget();
+    // 新进入可选范围的目标（例如难度变了）可能还没有战力，
+    // 先补查一次再决定顺序；查询失败的目标会被排到最后。
+    if (target && !(numberOr(target.power) > 0) && !powerFailed.has(numberOr(target.roleId))) {
+      const stats = await fetchCampTargetPowers({
+        targets: [target],
+        send,
+        shouldStop,
+        failedSet: powerFailed,
+      });
+      if (stats.fetched) target = pickNextTarget();
+    }
+    if (!target) {
+      addLog("没有剩余符合所选条件的目标，结束玩家攻打", "warning");
+      break;
+    }
+
+    let response;
+    try {
+      response = await send("club_attack", {
+        nodeId: target.nodeId,
+        targetId: numberOr(target.member.roleId),
+        // 镜像格位必须带 targetIsMirror，真实格位带 false：
+        // 服务端按 roleId + mirror 定位防守记录，缺这个字段会报 13000070。
+        targetIsMirror: isMirrorDefender(target.member),
+        challengeCnt: numberOr(target.member.challengeCnt),
+        failCnt: numberOr(target.member.failCnt),
+        useItem: false,
+        teamSetParams,
+      }, 20000);
+    } catch (error) {
+      if (/13000070/.test(error?.message || "")) {
+        // 先刷新真实状态重试；仍失败说明这个格位打不了（例如镜像格位状态与
+        // 本地不同步），放弃它继续下一个目标，不能让一个格位拖死整个账号。
         await refreshState();
-        const latestTarget = getLatestTarget(state, target.nodeId);
-        const latestDifficulty = getMemberDifficultyState(latestTarget?.member).difficulty;
-        if (!latestTarget || latestTarget.member?.defeated || latestDifficulty !== config.targetDifficulty) {
+        if (staleRetries < 2) {
+          staleRetries++;
           addLog(
-            `${target.member.name || target.member.roleId} 切磋期间目标难度发生变化，取消本次正式攻打`,
+            `目标状态已变化（13000070），已刷新后重试 ${staleRetries}/2${target.mirror ? "（镜像格位）" : ""}`,
             "info",
           );
           continue;
         }
-        await formallyAttack(target.nodeId);
+        staleSkips++;
+        abandoned.add(target.nodeId);
+        addLog(
+          `${target.mirror ? "[镜像]" : ""}${target.name} 连续刷新后仍无法攻打（13000070），跳过该目标`,
+          "warning",
+        );
+        if (staleSkips >= 3) {
+          throw new Error(
+            "连续 3 个目标都返回 13000070，可能是协议参数或活动阶段变化，已停止该账号",
+          );
+        }
+        continue;
       }
+      throw error;
     }
+    staleRetries = 0;
+    performed++;
+    const battleResult = extractBattleResult(response);
+    const won = normalizeBattleWin(battleResult?.isWin, battleResult);
+    if (won === null) {
+      await refreshState();
+      throw new Error("正式攻打响应缺少战斗结果，已刷新服务器状态并停止该账号");
+    }
+
+    const streak = won ? 0 : numberOr(failureStreak.get(target.nodeId)) + 1;
+    failureStreak.set(target.nodeId, streak);
+    if (won) successes++;
+    addLog(
+      `区域${target.region}${labelOf(CAMP_IDENTITY_OPTIONS, target.identity)}${labelOf(CAMP_DIFFICULTY_OPTIONS, target.difficulty)} ${target.name} 第 ${performed} 次攻打${won ? "胜利" : "失败"}（今日已成功 ${successes}/${DAILY_SUCCESS_LIMIT}）`,
+      won ? "success" : "warning",
+    );
+
+    if (!won && streak >= config.consecutiveFailLimit) {
+      abandoned.add(target.nodeId);
+      switched++;
+      addLog(
+        `${target.name} 连续失败 ${streak} 次，放弃该目标，按优先级切换下一个（第 ${switched} 次换目标）`,
+        "warning",
+      );
+    }
+
+    await refreshState();
+    await delay();
   }
 
-  if (canContinue() && observations.length) {
-    await refreshState();
-    observations.sort((a, b) => b.winRate - a.winRate || a.nodeId - b.nodeId);
-    const fallback = observations.find(({ nodeId }) => {
-      if (abandonedTargets.has(nodeId)) return false;
-      const target = getLatestTarget(state, nodeId);
-      return target && !target.member?.defeated &&
-        getMemberDifficultyState(target.member).difficulty === config.targetDifficulty;
-    });
-    if (fallback) {
-      addLog(`所有区域均未达到要求，改打已切磋目标中胜率最高者（${(fallback.winRate * 100).toFixed(0)}%）`, "warning");
-      await formallyAttack(fallback.nodeId);
-    }
+  if (!canContinue() || successes >= DAILY_SUCCESS_LIMIT) {
+    addLog(
+      `玩家目标阶段结束：攻打 ${performed} 次，成功 ${successes} 次，换目标 ${switched} 次`,
+      "info",
+    );
   }
-  return { performed, successes, simulations };
+  const finalProgress = getCurrentAttackProgress(state.siege, new Date(), roleId);
+  return {
+    performed,
+    successes,
+    simulations: 0,
+    switched,
+    aSuccessCnt: finalProgress.aSuccessCnt,
+  };
 }
 
 const hasCollectionKey = (collection, key) => {
@@ -1235,6 +1599,11 @@ export function extractCampAccountMeta({ token, roleResponse, legionResponse, cl
     clubId: String(club.legionId ?? role.legionId ?? info.id ?? ""),
     clubName: info.name || club.name || "未知俱乐部",
     redQuench: numberOr(member?.custom?.red_quench_cnt ?? role.red),
+    // 战力：优先取角色自身战力，取不到再看俱乐部成员资料
+    power: numberOr(
+      role.power ?? role.fightPower ?? role.custom?.s_power ??
+      member?.power ?? member?.custom?.s_power,
+    ),
   };
 }
 
@@ -1245,7 +1614,12 @@ export function groupCampAccounts(accounts) {
     groups.get(account.clubId).push(account);
   }
   for (const group of groups.values()) {
-    group.sort((a, b) => a.redQuench - b.redQuench || a.tokenName.localeCompare(b.tokenName, "zh-CN"));
+    // 同俱乐部按战力从低到高排队；都读不到战力时退回按红淬从低到高
+    const hasPower = group.some((account) => numberOr(account.power) > 0);
+    group.sort((a, b) =>
+      (hasPower ? numberOr(a.power) - numberOr(b.power) : 0) ||
+      numberOr(a.redQuench) - numberOr(b.redQuench) ||
+      String(a.tokenName).localeCompare(String(b.tokenName), "zh-CN"));
   }
   return groups;
 }

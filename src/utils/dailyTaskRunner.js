@@ -1,5 +1,8 @@
 import { bonProtocol } from "./bonProtocol.js";
 import { classifyCommandCompletion } from "./commandCompletion.js";
+import {
+  claimApexTaskRewards as claimApexTaskRewardsShared,
+} from "./batch/apexTaskClaim.js";
 
 // 辅助函数
 const pickArenaTargetId = (targets) => {
@@ -88,6 +91,34 @@ export const BOX_ITEM_NAMES = Object.freeze({
   2004: "铂金宝箱",
   2005: "钻石宝箱",
 });
+
+// 扭蛋累抽奖励：累计每满 10 抽一个档位（stageId = 档位序号）
+// 抓包：stageGachaCnt=71 时 claimedStageIdMap 为 1~6、stageId 7（70抽）可领
+export const GACHA_STAGE_DRAW_COUNT = 10;
+
+// 扭蛋免费抽取日：每周二/四/六（游戏规则，2026-10-24 用户确认）
+export const isGachaFreeDrawDay = (date = new Date()) =>
+  [2, 4, 6].includes(date.getDay());
+
+const GACHA_REWARD_ITEM_NAMES = {
+  3010: "梦魇袋子",
+  37013: "亮纹蛋",
+  15002: "淬炼石",
+};
+
+/** 扭蛋奖励格式化：type 2 = 货币（itemId 0 钻石 / 其它 金砖） */
+export const formatGachaReward = (rewards) =>
+  (Array.isArray(rewards) ? rewards : [])
+    .map((item) => {
+      const value = Number(item?.value || 0);
+      if (Number(item?.type) === 2) {
+        return `${Number(item?.itemId) === 0 ? "钻石" : "金砖"}×${value}`;
+      }
+      const name = GACHA_REWARD_ITEM_NAMES[Number(item?.itemId)] || `物品${item?.itemId}`;
+      return `${name}×${value}`;
+    })
+    .filter(Boolean)
+    .join("，");
 
 // 从 role.items 读取某个道具的数量（items 结构：{ [itemId]: { quantity } }）
 export const getItemQuantity = (role, itemId) => {
@@ -285,6 +316,168 @@ export class DailyTaskRunner {
     }
     const pending = getClaimableDailyTaskIds(await this.readDailyRole(tokenId));
     if (pending.length) throw new Error(`仍有已完成未领取的每日任务: ${pending.join("、")}`);
+  }
+
+  /**
+   * 日活跃领取（2026-11-27）：黑市采购收尾用，能领多少领多少。
+   * 1) 先领已完成未领的每日任务积分（task_claimdailypoint），黑市购买 +15 就是这里入账；
+   * 2) 再循环 task_claimdailyreward 领日活跃档位（20/40/60/80/100），
+   *    直到服务器回 3500020「没有可领取的日活跃奖励」—— 无论服务器一次全领还是一次一档都能领干净。
+   * 任何一步失败只记日志不抛错，不影响黑市采购本身的结果。
+   */
+  async claimDailyActivityRewards(tokenId) {
+    let pointTasks = 0;
+    let tierClaims = 0;
+    let startPoint = 0;
+
+    // 1) 每日任务积分
+    try {
+      startPoint = getDailyActivityPoint(await this.readDailyRole(tokenId));
+      const ids = getClaimableDailyTaskIds(await this.readDailyRole(tokenId));
+      for (const taskId of ids) {
+        let result;
+        try {
+          result = await this.executeGameCommand(tokenId, "task_claimdailypoint", { taskId }, `领取任务积分${taskId}`);
+        } catch (error) {
+          this.log(`每日任务积分 ${taskId} 领取失败：${error.message}`, "warning");
+          continue;
+        }
+        // executeGameCommand 对「已领取过」不抛错而是返回 {completion}
+        if (result?.completion?.kind === "already_completed") continue;
+        pointTasks += 1;
+      }
+    } catch (error) {
+      this.log(`读取每日任务状态失败，仍尝试领取活跃档位：${error.message}`, "warning");
+    }
+
+    // 2) 日活跃档位
+    // 注意：executeGameCommand 对 3500020/200020「没有更多可领取」不抛错，
+    // 而是打一条 info 日志并返回 {completion} —— 见到它立刻收尾，避免空转多发请求。
+    for (let round = 0; round < 6; round += 1) {
+      let result;
+      try {
+        result = await this.executeGameCommand(tokenId, "task_claimdailyreward", { rewardId: 0 }, "领取日活跃档位奖励");
+      } catch (error) {
+        this.log(`日活跃档位领取失败：${error.message}`, "warning");
+        break;
+      }
+      if (result?.completion) break;
+      tierClaims += 1;
+    }
+
+    let finalPoint = startPoint;
+    try {
+      finalPoint = getDailyActivityPoint(await this.readDailyRole(tokenId));
+    } catch (error) {
+      // 读不到就用领取前的值
+    }
+    this.log(
+      `日活跃领取完成：任务积分 ${pointTasks} 项，活跃档位 ${tierClaims} 次（活跃 ${startPoint}→${finalPoint}/100）`,
+      pointTasks || tierClaims ? "success" : "info",
+    );
+    return { pointTasks, tierClaims, finalPoint };
+  }
+
+  /**
+   * 扭蛋累抽奖励（2026-10-24 抓包）。
+   *   gacha_getinfo {} → roleGacha {stageGachaCnt 累计抽数, claimedStageIdMap 已领档位}
+   *   gacha_claimstagereward {stageId} → resp {roleGacha:{claimedStageIdMap}, reward}
+   * 档位 = 累计抽数每满 10 抽一档（stageId 为档位序号）：先按「已抽数 - 已领档位」
+   * 算出可领档位，再逐个领取，不会盲发无效请求。
+   */
+  async claimGachaStageRewards(tokenId) {
+    await this.prepareConnection(tokenId);
+    let roleGacha = null;
+    try {
+      const res = await this.tokenStore.sendMessageWithPromise(
+        tokenId,
+        "gacha_getinfo",
+        {},
+        8000,
+      );
+      roleGacha = res?.roleGacha || res?.body?.roleGacha || null;
+    } catch (error) {
+      this.log(`读取扭蛋信息失败，跳过累抽奖励: ${error.message}`, "warning");
+      return;
+    }
+    if (!roleGacha) {
+      this.log("扭蛋信息为空，跳过累抽奖励", "warning");
+      return;
+    }
+
+    const totalCnt = Number(roleGacha.stageGachaCnt ?? 0);
+    const claimedMap = roleGacha.claimedStageIdMap || {};
+    const maxStage = Math.floor(totalCnt / GACHA_STAGE_DRAW_COUNT);
+    const pending = [];
+    for (let stageId = 1; stageId <= maxStage; stageId++) {
+      if (claimedMap[stageId] || claimedMap[String(stageId)]) continue;
+      pending.push(stageId);
+    }
+    if (!pending.length) {
+      this.log(`扭蛋累计 ${totalCnt} 抽，累抽奖励没有可领取的档位`);
+      return;
+    }
+
+    this.log(
+      `扭蛋累计 ${totalCnt} 抽，可领累抽奖励 ${pending.length} 档：${pending
+        .map((stageId) => `${stageId * GACHA_STAGE_DRAW_COUNT}抽`)
+        .join("、")}`,
+    );
+
+    let claimed = 0;
+    for (const stageId of pending) {
+      try {
+        const res = await this.tokenStore.sendMessageWithPromise(
+          tokenId,
+          "gacha_claimstagereward",
+          { stageId },
+          8000,
+        );
+        claimed++;
+        const rewardText = formatGachaReward(res?.reward);
+        this.log(
+          `累抽奖励 ${stageId * GACHA_STAGE_DRAW_COUNT} 抽领取成功${rewardText ? `：${rewardText}` : ""}`,
+          "success",
+        );
+      } catch (error) {
+        const message = String(error?.message || "");
+        if (/700010|700020|200020|20002/.test(message) || /未达成|已领取/.test(message)) {
+          // 未达成 / 已领过 / 无该档位：正常业务拒绝，跳过继续
+          continue;
+        }
+        if (isRateLimitError(error)) {
+          this.log("领取累抽奖励触发限流，停止本次领取", "warning");
+          break;
+        }
+        this.log(`累抽奖励 ${stageId * GACHA_STAGE_DRAW_COUNT} 抽领取失败: ${message}`, "warning");
+      }
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    }
+
+    this.log(
+      claimed ? `累抽奖励领取完成：成功 ${claimed} 项` : "累抽奖励暂无可领取档位",
+      claimed ? "success" : "info",
+    );
+  }
+
+  /**
+   * 领取巅峰任务奖励（2026-10-24 抓包：本局活跃度 50/100 等任务，能领多少领多少）。
+   * 具体协议与逐个 confId 尝试的逻辑在 apexTaskClaim.js（批量-日常的测试按钮共用同一段逻辑）。
+   */
+  async claimApexTaskRewards(tokenId) {
+    await this.prepareConnection(tokenId);
+    // 不用活跃度预判档位：服务器对「未达成」也回通用拒绝，无法预筛；全量尝试由服务器判定
+    const { claimed, skipped } = await claimApexTaskRewardsShared({
+      send: (cmd, params, timeout) =>
+        this.tokenStore.sendMessageWithPromise(tokenId, cmd, params, timeout),
+      log: (text, type) => this.log(text, type),
+    });
+    if (!skipped) {
+      this.log(
+        claimed ? `巅峰任务领取完成：成功 ${claimed} 项` : "巅峰任务暂无可领取奖励",
+        claimed ? "success" : "info",
+      );
+    }
   }
 
   async executeGameCommand(
@@ -1116,19 +1309,24 @@ export class DailyTaskRunner {
         ),
     });
 
+    // 扭蛋免费抽取日：每周二/四/六（游戏规则，2026-10-24 用户确认）
     if (
       settings.freeGachaEnable !== false
       && isTodayAvailable(statisticsTime["gacha:free"])
+      && isGachaFreeDrawDay()
     ) {
+      // 抽完扭蛋才检查累抽奖励（每满 10 抽一档），其他日子不检查
       taskList.push({
-        name: "免费扭蛋",
-        execute: () =>
-          this.executeGameCommand(
+        name: "免费扭蛋（含累抽奖励）",
+        execute: async () => {
+          await this.executeGameCommand(
             tokenId,
             "gacha_drawreward",
             { num: 1, isGroup: false },
             "免费扭蛋",
-          ),
+          );
+          await this.claimGachaStageRewards(tokenId);
+        },
       });
     }
 
@@ -1225,6 +1423,12 @@ export class DailyTaskRunner {
 
     // 所有日常动作完成后，再按服务器实际进度领取积分。
     taskList.push({ name: "领取已完成的每日任务积分", execute: () => this.claimDailyPoints(tokenId) });
+
+    // 巅峰任务奖励（本局活跃度 50/100 等）：能领多少领多少，不阻塞后续步骤。
+    taskList.push({
+      name: "领取巅峰任务奖励（活跃度）",
+      execute: () => this.claimApexTaskRewards(tokenId),
+    });
 
     // 每日活跃奖励必须是整个流程的最后一步，确保中断重跑时仍能通过
     // dailyPoint 判断出哪些账号尚未完成。

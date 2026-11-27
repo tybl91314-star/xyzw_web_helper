@@ -17,6 +17,15 @@ const my_routes = [
     }
   },
   {
+    path: '/game',
+    name: 'GameClient',
+    component: () => import('@/views/GameClient.vue'),
+    meta: {
+      title: '游戏画面',
+      requiresToken: true
+    }
+  },
+  {
     path: '/tokens',
     name: 'TokenImport',
     component: () => import('@/views/TokenImport/index.vue'),

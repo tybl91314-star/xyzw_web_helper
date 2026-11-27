@@ -392,6 +392,9 @@ export function createTasksStore(deps) {
         runner.callbacks = { onLog: addLog };
         await runner.purchaseBlackMarketDailyItem(tokenId);
 
+        // 收尾：日活跃领取（任务积分 + 活跃档位，能领多少领多少）
+        await runner.claimDailyActivityRewards(tokenId);
+
         addLog({
           time: new Date().toLocaleTimeString(),
           message: `${token.name} 黑市购买流程处理完成`,

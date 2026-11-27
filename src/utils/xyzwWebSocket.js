@@ -171,6 +171,7 @@ export function registerDefaultCommands(reg) {
     .register("store_goodslist", { storeId: 1 })
     .register("store_buy", { goodsId: 1 })
     .register("store_purchase", { goodsId: 1 })
+    .register("store_setpurchase", { purchaseCnt: 2, purchaseItemList: [] })
     .register("store_refresh", { storeId: 1 })
 
     // 军团
@@ -257,6 +258,11 @@ export function registerDefaultCommands(reg) {
     .register("mergebox_claimcostprogress", { actType: 1 })
     .register("mergebox_claimmergeprogress", { actType: 1 })
     .register("evotower_claimtask", { taskId: 1 })
+    // 怪异塔助力（伙伴同行）
+    .register("evotower_getshareinfo")
+    .register("evotower_getsharecode")
+    .register("evotower_acceptsharebycode", { shareCode: "" })
+    .register("evotower_claimsharetaskreward", { taskId: 1 })
 
     // 瓶子机器人
     .register("bottlehelper_claim")
@@ -318,11 +324,15 @@ export function registerDefaultCommands(reg) {
     // 排名相关
     .register("rank_getroleinfo")
 
-    // 梦魇相关
+    // 梦魇/十殿相关
     .register("nightmare_getroleinfo")
+    // 铃铛（入梦铃）周奖励领取：同时发放寻宝次数，未领则寻宝次数恒为 0
+    .register("nightmare_claimweekreward")
     .register("nightmare_clickturntable")
     .register("nightmare_claimturnrewardtimes")
     .register("nightmare_claimbook")
+    // 十殿精选礼包（2026-11-23 抓包）：领取免费档位，id 为礼包档位配置 ID，免费档位 price=0
+    .register("activity_claimrolluppack", { id: 0 })
     .register("dungeon_selecthero")
     .register("bosstower_gethelprank")
     .register("dungeon_buymerchant")
@@ -369,6 +379,8 @@ export function registerDefaultCommands(reg) {
 
     // 扭蛋相关
     .register("gacha_drawreward", { num: 1, isGroup: false })
+    .register("gacha_getinfo")
+    .register("gacha_claimstagereward", { stageId: 0 })
     
     // 车辆相关
     .register("car_getrolecar")
@@ -448,6 +460,10 @@ export function registerDefaultCommands(reg) {
     .register("apex_getguesslist", { scheduleId: 0, idx: 0 })
     .register("apex_guess", { teamId: "" })
     .register("apex_guessclaim", { scheduleId: 0, teamId: "" })
+    .register("apex_taskclaim", { confId: 0 })
+    // 逐鹿盐山助威（2026-11-17 抓包）：未注册会抛 Unknown cmd，导致助威功能完全不可用
+    .register("apex_getvotelist", { groupId: 0, idx: 0, round: 0 })
+    .register("apex_vote", { teamId: "", round: 0, voteCnt: 0 })
 
     // 换皮闯关领奖
     .register("activity_startactegame", { actId: 0 });
@@ -1175,6 +1191,9 @@ export class XyzwWebSocketClient {
       fight_startpvpresp: "fight_startpvp",
       activity_getresp: "activity_get",
       activity_buystoregoodsresp: "activity_buystoregoods",
+      // 江湖黑市/金砖商店购买（2026-10-24 抓包）：activity_buystoregoods 的 ack
+      // 以 activity_storenotify 推送形式返回（购买 → storenotify → syncrewardresp）
+      activity_storenotify: ["activity_buystoregoods"],
       activity_commonbuygoodsresp: "activity_commonbuygoods",
       activity_getactegameinforesp: "activity_getactegameinfo",
       activity_actegamestageclaimresp: "activity_actegamestageclaim",
@@ -1188,12 +1207,17 @@ export class XyzwWebSocketClient {
       common_rewardresp: "common_claimtotalreward",
       collection_goodslistresp: "collection_goodslist",
       collection_claimfreerewardresp: "collection_claimfreereward",
+      // 扭蛋累抽奖励（2026-10-24 抓包）
+      gacha_getinforesp: "gacha_getinfo",
+      gacha_claimstagerewardresp: "gacha_claimstagereward",
       legion_getarearankresp: "legion_getarearank",
       legionwar_getgoldmonthwarrankresp: "legionwar_getgoldmonthwarrank",
       nightmare_getroleinforesp: "nightmare_getroleinfo",
+      nightmare_claimweekrewardresp: "nightmare_claimweekreward",
       nightmare_clickturntableresp: "nightmare_clickturntable",
       nightmare_claimturnrewardtimesresp: "nightmare_claimturnrewardtimes",
       nightmare_claimbookresp: "nightmare_claimbook",
+      activity_claimrolluppackresp: "activity_claimrolluppack",
       studyresp: "study_startgame",
       role_getroleinforesp: "role_getroleinfo",
       pet_openeggresp: "pet_openegg",
@@ -1229,6 +1253,7 @@ export class XyzwWebSocketClient {
       store_goodslistresp: "store_goodslist",
       club_drawresp: "club_draw",
       store_buyresp: ["store_purchase", "store_buy"],
+      store_setpurchaseresp: "store_setpurchase",
       store_refreshresp: "store_refresh",
       system_getdatabundleverresp: "system_getdatabundlever",
       tower_claimrewardresp: "tower_claimreward",
@@ -1244,6 +1269,10 @@ export class XyzwWebSocketClient {
       mergebox_claimcostprogressresp: "mergebox_claimcostprogress",
       mergebox_claimmergeprogressresp: "mergebox_claimmergeprogress",
       evotower_claimtaskresp: "evotower_claimtask",
+      evotower_getshareinforesp: "evotower_getshareinfo",
+      evotower_getsharecoderesp: "evotower_getsharecode",
+      evotower_acceptsharebycoderesp: "evotower_acceptsharebycode",
+      evotower_claimsharetaskrewardresp: "evotower_claimsharetaskreward",
       evotower_claimlegionprivilegeresp: "evotower_claimlegionprivilege",
       evotower_claimlegiontaskresp: "evotower_claimlegiontask",
       item_openpackresp: "item_openpack",
@@ -1325,6 +1354,9 @@ export class XyzwWebSocketClient {
       apex_getguesslistresp: "apex_getguesslist",
       apex_guessresp: "apex_guess",
       apex_guessclaimresp: "apex_guessclaim",
+      apex_taskclaimresp: "apex_taskclaim",
+      apex_getvotelistresp: "apex_getvotelist",
+      apex_voteresp: "apex_vote",
       activity_takeegamerewardresp: "activity_startactegame",
       // 换皮闯关相关响应映射
       towers_getinforesp: "towers_getinfo",

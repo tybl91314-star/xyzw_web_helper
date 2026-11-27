@@ -24,6 +24,9 @@
 - build.cjs 用 javascript-obfuscator（已装在托管 Node workspace）混淆后输出到 `D:\咸鱼之王\JS\app可用\AI之王一键消耗助手v1.0.js`；UserScript 头部原样保留（管理器靠它解析名称/版本）。每次修改记得升 @version。
 - 注意：项目 package.json 是 ESM，Node 脚本必须用 .cjs 扩展名。
 
+## 协作约定（硬性）
+- **禁止主动打包 APK**（2026-11-17 用户明确要求）：改完代码 + 构建 JS/dist 即可交付，必须等用户实机测试确认功能通过、**用户明确说「打包」**之后才执行 gradle assembleRelease。不要在功能开发收尾时顺手打包。
+
 ## 环境注意
 - Windows 机器 PATH 上 java 是 Java 8，构建 Android 需用 `C:\Users\ZYY\.jdks\openjdk-24.0.2+12-54`；APK 每次修改需同时升 versionCode 和 versionName。
 - **dist 清理规则（2026-09-26 用户已批准）**：`--emptyOutDir false` 曾导致旧 hash chunk 无限堆积（dist 膨胀到 86MB、APK 28MB）。现在标准流程=构建前删 dist（vite build 默认清空）、assets/public 同步前也清空重建；dist 100% 可由 vite build 重建（含 public/ 复制与 _worker.js 插件）。trash 服务对 assets/public 大目录会失败，用 `cmd //c "rmdir /s /q public"` 删。
@@ -43,3 +46,9 @@
 
 ## towers 闯关协议（2026-10-16 抓包）
 - 换皮闯关/周年烧烤同用 towers_getinfo/start/fight {actId,towerType}；actId=周期周五日期YYMMDD+序号（旧换皮…1、周年烧烤…3），**不要按日期猜死，探测序号1~6动态发现**。新结构 resp.towerData={actId,season,towerData:{type:{actTowerLv,fighting,pass,winCnt,maxWinCnt,...}},levelRewardMap:null}；start 一次后连续 fight，胜=actTowerLv+1，败=fighting变false；curHP=battleData.result.accept.ext.curHP（accept=防守方）。旧结构走 levelRewardMap + 周几开放。抓包脚本：闯关活动抓包v1.0（js/tower-record-capture.entry.js）。
+
+## 逐鹿盐山任务/助威协议（2026-11-09 抓包）
+- `apex_getroleinfo {}` → apexRoleInfo{voteMap（**key=round，只记已投过的轮次**，当前轮次=max key+1）, voteItemCnt（助威票数）, taskClaimedMap, taskProgress}。
+- `apex_taskclaim {confId}`：4=周活跃度50→16001×5（助威票）、5=活跃度100→16001×10、**7=本周助威1次→16002×10（必须投完票后再领一轮才拿得到）**。
+- `apex_getvotelist {groupId:0,idx:0,round}` → apexVoteList[{teamId,name,cheerCnt,power,isOut,isWin}]；`apex_vote {teamId,round,voteCnt}` → resp{apexRoleInfo.voteItemCnt 归零, newVoteCnt}，**voteCnt 可一次投完全部（实测 170 一次成功）**。
+- 顺序铁律：先领任务（会发助威票，165→170）→ 读 voteItemCnt → 助威票数最多的队伍 → 再领一次任务。实现在 `src/utils/batch/apexVote.js` + `tasksApexVote.js`，按钮在 批量-副本「逐鹿盐山任务助威」。

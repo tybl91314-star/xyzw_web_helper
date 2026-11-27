@@ -66,6 +66,14 @@
                   {{ authStore.isAuthenticated ? "进入控制台" : "立即开始" }}
                 </n-button>
                 <n-button
+                  type="primary"
+                  size="large"
+                  class="hero-button"
+                  @click="router.push('/game')"
+                >
+                  进入游戏画面
+                </n-button>
+                <n-button
                   text
                   type="primary"
                   size="large"

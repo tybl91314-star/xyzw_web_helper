@@ -47,6 +47,12 @@
             </n-icon>
             <span>批量日常</span>
           </router-link>
+          <router-link to="/game" class="nav-item" active-class="active">
+            <n-icon>
+              <GameController />
+            </n-icon>
+            <span>游戏画面</span>
+          </router-link>
           <router-link
             to="/admin/message-test"
             class="nav-item"
@@ -109,6 +115,7 @@ import {
   ChatbubbleEllipsesSharp,
   LockOpen,
   Layers,
+  GameController,
 } from "@vicons/ionicons5";
 
 import { useRouter } from 'vue-router'

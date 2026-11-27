@@ -345,7 +345,7 @@
                 >
                     领取珍宝阁
                 </n-button>
-<n-button
+                <n-button
                   size="small"
                   @click="batchGenieSweep"
                   :disabled="isRunning || selectedTokens.length === 0"
@@ -511,6 +511,13 @@
                 >
                   一键怪异塔道具合成
                 </n-button>
+                <n-button
+                  size="small"
+                  @click="showEvoHelpModal = true"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                >
+                  怪异塔助力
+                </n-button>
 <n-button
                   size="small"
                   @click="batchMatchAppointment"
@@ -524,6 +531,14 @@
                   :disabled="isRunning || selectedTokens.length === 0"
                 >
                     逐鹿盐山竞猜
+                </n-button>
+                <n-button
+                  size="small"
+                  @click="batchApexVoteTasks"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                  title="先领取可领的逐鹿盐山任务，再把助威道具全部投给票数第一的队伍，投完再领一次任务奖励"
+                >
+                    逐鹿盐山任务助威
                 </n-button>
 <n-popselect
                   :value="footballPick"
@@ -675,6 +690,13 @@
                 </n-button>
 <n-button
                   size="small"
+                  @click="batchClaimNightmareGiftPack"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                >
+                    十殿精选礼包
+                </n-button>
+<n-button
+                  size="small"
                   @click="batchLegacyClaim"
                   :disabled="isRunning || selectedTokens.length === 0"
                 >
@@ -693,6 +715,20 @@
                   :disabled="isRunning || selectedTokens.length === 0"
                 >
                     兑换码领取
+                </n-button>
+                <n-button
+                  size="small"
+                  @click="openBlackMarketModal"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                >
+                    江湖黑市购买
+                </n-button>
+                <n-button
+                  size="small"
+                  @click="openPurchaseListModal"
+                  :disabled="isRunning || selectedTokens.length === 0"
+                >
+                    黑市清单设置
                 </n-button>
               </div>
             </n-tab-pane>
@@ -773,48 +809,65 @@
 <n-tab-pane name="camp" tab="营地">
               <div class="camp-normal-attack-box">
                 <div class="camp-normal-attack-title">玩家目标攻打设置（仅用于“一键攻打”）</div>
+                <div class="camp-priority-grid">
+                  <div class="camp-priority-row">
+                    <span class="camp-priority-name">维度先后顺序</span>
+                    <CampPriorityPicker
+                      v-model="campAttackSettings.dimensionOrder"
+                      :options="CAMP_DIMENSION_OPTIONS"
+                      :disabled="isRunning"
+                      :min-items="0"
+                      :pinned-value="CAMP_PINNED_DIMENSION"
+                    />
+                    <span class="camp-priority-note">
+                      当前生效：{{ campDimensionText }}；敌方战力固定最后、不可移除，区域 / 身份 / 难度删除后只用于筛选范围
+                    </span>
+                  </div>
+                  <div class="camp-priority-row">
+                    <span class="camp-priority-name">区域优先级</span>
+                    <CampPriorityPicker
+                      v-model="campAttackSettings.regionPriority"
+                      :options="CAMP_REGION_OPTIONS"
+                      :disabled="isRunning"
+                      :sortable="campDimensionActive('region')"
+                    />
+                    <span v-if="!campDimensionActive('region')" class="camp-priority-note">
+                      未加入维度顺序，只筛选范围
+                    </span>
+                  </div>
+                  <div class="camp-priority-row">
+                    <span class="camp-priority-name">身份优先级</span>
+                    <CampPriorityPicker
+                      v-model="campAttackSettings.identityPriority"
+                      :options="CAMP_IDENTITY_OPTIONS"
+                      :disabled="isRunning"
+                      :sortable="campDimensionActive('identity')"
+                    />
+                    <span v-if="!campDimensionActive('identity')" class="camp-priority-note">
+                      未加入维度顺序，只筛选范围
+                    </span>
+                  </div>
+                  <div class="camp-priority-row">
+                    <span class="camp-priority-name">难度优先级</span>
+                    <CampPriorityPicker
+                      v-model="campAttackSettings.difficultyPriority"
+                      :options="CAMP_DIFFICULTY_OPTIONS"
+                      :disabled="isRunning"
+                      :sortable="campDimensionActive('difficulty')"
+                    />
+                    <span v-if="!campDimensionActive('difficulty')" class="camp-priority-note">
+                      未加入维度顺序，只筛选范围
+                    </span>
+                  </div>
+                </div>
                 <div class="camp-controls">
                   <label>
-                    <span>最多攻打次数</span>
+                    <span>连续失败几次换目标</span>
                     <n-input-number
-                      v-model:value="campAttackSettings.maxAttacks"
+                      v-model:value="campAttackSettings.consecutiveFailLimit"
                       :min="1"
                       :max="10"
-                      size="small"
-                    />
-                  </label>
-                  <label>
-                    <span>区域优先级</span>
-                    <n-input
-                      v-model:value="campAttackSettings.regionPriority"
-                      maxlength="3"
-                      placeholder="如 321"
-                      size="small"
-                    />
-                  </label>
-                  <label>
-                    <span>目标难度</span>
-                    <n-select
-                      v-model:value="campAttackSettings.targetDifficulty"
-                      :options="CAMP_DIFFICULTY_OPTIONS"
-                      size="small"
-                    />
-                  </label>
-                  <label>
-                    <span>切磋次数</span>
-                    <n-input-number
-                      v-model:value="campAttackSettings.sparringCount"
-                      :min="1"
-                      :max="100"
-                      size="small"
-                    />
-                  </label>
-                  <label>
-                    <span>切磋胜率阈值（%）</span>
-                    <n-input-number
-                      v-model:value="campAttackSettings.winRateThreshold"
-                      :min="0"
-                      :max="100"
+                      :precision="0"
                       size="small"
                     />
                   </label>
@@ -826,6 +879,9 @@
                   >
                     一键攻打
                   </n-button>
+                </div>
+                <div class="camp-normal-attack-hint">
+                  只打所选区域 / 身份 / 难度的目标；按「维度先后顺序」逐项比较，敌方战力始终最后比较，同一维度内按各自的优先级顺序；未加入维度顺序的维度只用于筛选范围、不参与排序；同一目标连续失败达到阈值后换下一个；凑满 3 次成功或攻打次数用完后自动打空投收尾；结束时会自动领取声望升级任务。
                 </div>
               </div>
               <div class="camp-independent-actions">
@@ -840,22 +896,11 @@
                 <n-button
                   type="primary"
                   size="small"
-                  @click="batchCampReputationAndTasks"
-                  :disabled="isRunning || selectedTokens.length === 0"
-                >
-                  声望升级任务领取
-                </n-button>
-                <n-button
-                  type="primary"
-                  size="small"
                   @click="batchCampBonfireLottery"
                   :disabled="isRunning || selectedTokens.length === 0"
                 >
                   一键篝火抽奖
                 </n-button>
-              </div>
-              <div class="camp-tip">
-                玩家目标攻打：同俱乐部按当前装备红淬从低到高排队，不同俱乐部并行；只切磋当前符合所选难度的目标，达到胜率阈值后攻打。空投、声望任务和篝火抽奖均不使用上方设置，账号可并行执行。
               </div>
             </n-tab-pane>
           </n-tabs>
@@ -1380,6 +1425,130 @@
         <div class="modal-actions" style="margin-top: 16px; text-align: right">
           <n-button @click="cdkeyModalVisible = false" style="margin-right: 12px">取消</n-button>
           <n-button type="primary" @click="confirmCdkeyClaim">开始兑换</n-button>
+        </div>
+      </div>
+    </n-modal>
+
+    <!-- 江湖黑市购买 -->
+    <n-modal
+      v-model:show="blackMarketModalVisible"
+      preset="card"
+      title="江湖黑市购买"
+      style="width: 90%; max-width: 620px"
+    >
+      <div class="settings-content">
+        <div class="setting-item" style="display: block">
+          <n-checkbox-group v-model:value="selectedMarketIndexes">
+            <div style="display: flex; flex-direction: column; gap: 10px">
+              <n-checkbox
+                v-for="goods in blackMarketPayGoods"
+                :key="goods.index"
+                :value="goods.index"
+              >
+                <span class="market-goods-label">
+                  <span class="market-goods-title">{{ goods.title }}</span>
+                  <span class="market-goods-detail">
+                    <span class="market-goods-price">{{ goods.price }} 金砖</span>
+                    <span v-if="goods.rewardText" class="market-goods-reward">
+                      {{ goods.rewardText }}
+                    </span>
+                  </span>
+                </span>
+              </n-checkbox>
+            </div>
+          </n-checkbox-group>
+        </div>
+        <div class="setting-item" style="margin-top: 12px; display: block">
+          <label class="setting-label">免费项（自动领取，无需勾选）</label>
+          <n-text depth="3" style="font-size: 12px">
+            {{ freeAutoClaimText }}
+          </n-text>
+        </div>
+        <div class="modal-actions" style="margin-top: 16px; text-align: right">
+          <n-button @click="blackMarketModalVisible = false" style="margin-right: 12px">
+            取消
+          </n-button>
+          <n-button type="primary" @click="confirmBlackMarketPurchase">
+            开始购买
+          </n-button>
+        </div>
+      </div>
+    </n-modal>
+
+    <!-- 黑市清单设置（采购清单） -->
+    <n-modal
+      v-model:show="purchaseListModalVisible"
+      preset="card"
+      title="黑市清单设置"
+      style="width: 92%; max-width: 640px"
+    >
+      <div class="settings-content">
+        <div class="purchase-list-rows">
+          <div
+            v-for="item in purchaseListItems"
+            :key="item.itemId"
+            class="purchase-list-row"
+          >
+            <n-checkbox v-model:checked="item.enabled" />
+            <div class="purchase-list-info">
+              <div class="purchase-list-name">{{ item.title }}</div>
+              <div class="purchase-list-sub">
+                <span class="purchase-list-normal">正常 {{ item.normalDiscount }} 折</span>
+                <span v-if="item.hint" class="purchase-list-hint">{{ item.hint }}</span>
+              </div>
+            </div>
+            <div class="purchase-list-stepper">
+              <n-input-number
+                v-model:value="item.discount"
+                :min="1"
+                :max="item.normalDiscount"
+                :precision="0"
+                :show-button="false"
+                size="small"
+                :disabled="!item.enabled"
+                class="purchase-list-discount"
+              >
+                <template #suffix>折</template>
+              </n-input-number>
+              <n-button
+                class="purchase-list-step-btn"
+                size="small"
+                :disabled="!item.enabled || Number(item.discount) <= 1"
+                @click="adjustDiscount(item, -1)"
+              >
+                −
+              </n-button>
+              <n-button
+                class="purchase-list-step-btn"
+                size="small"
+                :disabled="!item.enabled || Number(item.discount) >= item.normalDiscount"
+                @click="adjustDiscount(item, 1)"
+              >
+                +
+              </n-button>
+            </div>
+          </div>
+        </div>
+        <div class="purchase-list-count">
+          <span class="purchase-list-count-label">预计采购总次数</span>
+          <n-input-number
+            v-model:value="purchaseListCount"
+            :min="1"
+            :max="15"
+            :precision="0"
+            size="small"
+            style="width: 104px"
+          />
+          <n-text depth="3" class="purchase-list-count-tip">默认 2</n-text>
+        </div>
+        <n-text depth="3" style="font-size: 12px; display: block; margin-top: 8px">
+          设置会写入每个选中账号的黑市采购清单（服务端保存），之后游戏内「采购清单」即按此条件自动采购。
+        </n-text>
+        <div class="modal-actions" style="margin-top: 16px; text-align: right">
+          <n-button @click="purchaseListModalVisible = false" style="margin-right: 12px">
+            取消
+          </n-button>
+          <n-button type="primary" @click="confirmPurchaseList">确认</n-button>
         </div>
       </div>
     </n-modal>
@@ -2664,6 +2833,13 @@
       </div>
     </n-modal>
 
+    <EvoTowerHelpModal
+      v-model:show="showEvoHelpModal"
+      :tokens="evoHelpTokens"
+      :submitting="evoHelpSubmitting"
+      @submit="handleEvoHelpSubmit"
+    />
+
     <TokenGroupManager v-model:show="showGroupManageModal" />
   </div>
 </template>
@@ -2671,6 +2847,9 @@
 <script setup>
 // Import required dependencies
 import TokenGroupManager from "@/components/Common/TokenGroupManager.vue";
+import CampPriorityPicker from "@/components/CampPriorityPicker.vue";
+import EvoTowerHelpModal from "@/components/EvoTowerHelpModal.vue";
+import { createEvoTowerHelpRunner } from "@/utils/batch/evoTowerHelp.js";
 import {
   ref,
   computed,
@@ -2695,6 +2874,11 @@ import {
 } from "@/utils/batch/scheduledTaskBatches.js";
 
 // Import batch task modules
+import {
+  BLACK_MARKET_CATALOG,
+  BLACK_MARKET_PURCHASE_ITEMS,
+  BLACK_MARKET_PURCHASE_DEFAULT_COUNT,
+} from "@/utils/batch/tasksItem";
 import {
   // Constants
   boxTypeOptions,
@@ -2756,17 +2940,25 @@ import {
   createTasksPKRoom,
   createTasksNightmare,
   createTasksApexGuess,
+  createTasksApexVote,
   createTasksSummerAllStarVote,
   createTasksCamp,
   createTasksPet,
   PET_QUALITY_OPTIONS,
   CAMP_DIFFICULTY_OPTIONS,
+  CAMP_REGION_OPTIONS,
+  CAMP_IDENTITY_OPTIONS,
+  CAMP_DIMENSION_OPTIONS,
+  CAMP_PINNED_DIMENSION,
   DEFAULT_CAMP_ATTACK_SETTINGS,
+  normalizePriorityList,
+  normalizeDimensionOrder,
   extractCampAccountMeta,
   groupCampAccounts,
   isClubWarChallengeTime,
   runCampAttackForAccount,
   runCampAirdropAttackForAccount,
+  runCampReputationAndTasks,
 } from "@/utils/batch";
 
 import { merchantConfig, goldItemsConfig } from "@/utils/dreamConstants";
@@ -2800,11 +2992,66 @@ const batchFunctionTabs = [
   { value: "camp", label: "营地" },
 ];
 
-const savedCampAttackSettings = localStorage.getItem("campAttackSettings");
+const savedCampAttackSettings = (() => {
+  try {
+    return JSON.parse(localStorage.getItem("campAttackSettings") || "null");
+  } catch {
+    return null;
+  }
+})();
 const campAttackSettings = reactive({
   ...DEFAULT_CAMP_ATTACK_SETTINGS,
-  ...(savedCampAttackSettings ? JSON.parse(savedCampAttackSettings) : {}),
+  ...(savedCampAttackSettings || {}),
 });
+// 旧版设置迁移：区域优先级曾保存成字符串（如 "321"），难度曾是单选 targetDifficulty
+if (
+  savedCampAttackSettings &&
+  !Array.isArray(savedCampAttackSettings.difficultyPriority) &&
+  savedCampAttackSettings.targetDifficulty
+) {
+  campAttackSettings.difficultyPriority = [Number(savedCampAttackSettings.targetDifficulty)];
+}
+campAttackSettings.regionPriority = normalizePriorityList(
+  campAttackSettings.regionPriority,
+  [1, 2, 3],
+  [...DEFAULT_CAMP_ATTACK_SETTINGS.regionPriority],
+);
+campAttackSettings.identityPriority = normalizePriorityList(
+  campAttackSettings.identityPriority,
+  [1, 2, 3],
+  [...DEFAULT_CAMP_ATTACK_SETTINGS.identityPriority],
+);
+campAttackSettings.difficultyPriority = normalizePriorityList(
+  campAttackSettings.difficultyPriority,
+  [1, 2, 3],
+  [...DEFAULT_CAMP_ATTACK_SETTINGS.difficultyPriority],
+);
+campAttackSettings.dimensionOrder = normalizeDimensionOrder(
+  campAttackSettings.dimensionOrder,
+);
+delete campAttackSettings.targetDifficulty;
+delete campAttackSettings.sparringCount;
+delete campAttackSettings.winRateThreshold;
+// 攻打次数不再可配（只受每日 10 次上限与今日已用次数限制），清掉历史设置
+delete campAttackSettings.maxAttacks;
+// 默认设置统一（维度先后顺序 = 区域 > 敌方战力；身份/难度默认只筛选范围）。
+// 老版本存过别的默认值，首次加载新版本时强制重置一次，之后以用户自己的调整为准。
+if (localStorage.getItem("campAttackDefaultVersion") !== "1") {
+  campAttackSettings.regionPriority = [...DEFAULT_CAMP_ATTACK_SETTINGS.regionPriority];
+  campAttackSettings.identityPriority = [...DEFAULT_CAMP_ATTACK_SETTINGS.identityPriority];
+  campAttackSettings.difficultyPriority = [...DEFAULT_CAMP_ATTACK_SETTINGS.difficultyPriority];
+  campAttackSettings.dimensionOrder = [...DEFAULT_CAMP_ATTACK_SETTINGS.dimensionOrder];
+  campAttackSettings.consecutiveFailLimit = DEFAULT_CAMP_ATTACK_SETTINGS.consecutiveFailLimit;
+  localStorage.setItem("campAttackDefaultVersion", "1");
+}
+// 维度是否参与排序：从「维度先后顺序」里移除后，该维度只用于筛选范围
+const campDimensionActive = (key) => campAttackSettings.dimensionOrder.includes(key);
+// 实际生效的排序顺序（自证用，避免界面标签与实际数组不一致时看不出来）
+const campDimensionText = computed(() =>
+  (campAttackSettings.dimensionOrder || [])
+    .map((key) => CAMP_DIMENSION_OPTIONS.find((option) => option.value === key)?.label || key)
+    .join(" > "),
+);
 watch(
   campAttackSettings,
   (value) => localStorage.setItem("campAttackSettings", JSON.stringify(value)),
@@ -3405,6 +3652,105 @@ const confirmCdkeyClaim = async () => {
   cdkeyModalVisible.value = false;
   await batchClaimCdkey(codes);
 };
+
+// 江湖黑市购买（商品目录写死在 BLACK_MARKET_CATALOG，同期所有账号一致）
+const blackMarketModalVisible = ref(false);
+const blackMarketGoods = ref(
+  BLACK_MARKET_CATALOG.map((g) => ({ ...g, claimed: false })),
+);
+const goldShopInfo = ref(null);
+const marketActId = ref(9);
+const goldShopActId = ref(5);
+const selectedMarketIndexes = ref([]);
+
+// 勾选区写死列出全部 9 个付费商品（游戏内未上架的也可手动勾选，服务器会拒绝已下架项）
+const blackMarketPayGoods = computed(() =>
+  blackMarketGoods.value.filter((g) => Number(g.price) > 0),
+);
+// 自动领取的免费项说明
+const freeAutoClaimText = computed(() => {
+  const parts = blackMarketGoods.value
+    .filter((g) => Number(g.price) === 0)
+    .map((g) => `江湖黑市·${g.title}${g.rewardText ? `（${g.rewardText}）` : ""}`);
+  parts.push(
+    `金砖商店·金砖回馈（${goldShopInfo.value?.rewardText || "金砖×200"}）`,
+  );
+  return parts.join("、");
+});
+
+const openBlackMarketModal = () => {
+  blackMarketModalVisible.value = true;
+  // 商品目录写死，不校验账号是否买过（有些号买过、有些没买过）；
+  // 买过的项提交后服务器会拒绝，日志里按「跳过」记录。
+  blackMarketGoods.value = BLACK_MARKET_CATALOG.map((g) => ({ ...g, claimed: false }));
+  goldShopInfo.value = null;
+  marketActId.value = 9;
+  goldShopActId.value = 5;
+  // 默认勾选截图那 6 项中的付费 5 项（黑市福利免费，自动领取）
+  selectedMarketIndexes.value = blackMarketGoods.value
+    .filter((g) => Number(g.price) > 0 && g.inShop !== false)
+    .map((g) => g.index);
+};
+
+const confirmBlackMarketPurchase = async () => {
+  if (!selectedMarketIndexes.value.length) {
+    message.warning("请先勾选要购买的商品");
+    return;
+  }
+  blackMarketModalVisible.value = false;
+  await batchBlackMarketPurchase({
+    marketIndexes: selectedMarketIndexes.value,
+    marketGoods: blackMarketGoods.value,
+    goldShopInfo: goldShopInfo.value,
+    marketActId: marketActId.value,
+    goldShopActId: goldShopActId.value,
+  });
+};
+
+// 黑市清单设置（游戏内「采购清单」，协议 store_setpurchase）
+const purchaseListModalVisible = ref(false);
+const purchaseListItems = ref([]);
+const purchaseListCount = ref(BLACK_MARKET_PURCHASE_DEFAULT_COUNT);
+
+/**
+ * 折扣加减（自建步进按钮）
+ * 不直接用 InputNumber 的增减按钮：它在 mousedown 时会 activate 输入框，
+ * 移动端会导致输入法弹出挡住弹窗。这里用普通按钮改值，输入框不获焦。
+ */
+const adjustDiscount = (item, delta) => {
+  if (!item || !item.enabled) return;
+  const max = Number(item.normalDiscount) || 10;
+  const current = Number(item.discount) || 0;
+  const next = Math.min(max, Math.max(1, Math.round(current) + delta));
+  item.discount = next;
+};
+
+const openPurchaseListModal = () => {
+  // 每次打开都重置为固定默认值（与账号无关，各账号清单一致）
+  purchaseListItems.value = BLACK_MARKET_PURCHASE_ITEMS.map((item) => ({
+    ...item,
+    enabled: true,
+    discount: item.defaultDiscount,
+  }));
+  purchaseListCount.value = BLACK_MARKET_PURCHASE_DEFAULT_COUNT;
+  purchaseListModalVisible.value = true;
+};
+
+const confirmPurchaseList = async () => {
+  const items = purchaseListItems.value
+    .filter((item) => item.enabled)
+    .map((item) => ({ itemId: item.itemId, discount: Number(item.discount) }));
+  if (!items.length) {
+    message.warning("请至少勾选一项采购商品");
+    return;
+  }
+  const count = Math.min(
+    15,
+    Math.max(1, Math.round(Number(purchaseListCount.value) || BLACK_MARKET_PURCHASE_DEFAULT_COUNT)),
+  );
+  purchaseListModalVisible.value = false;
+  await batchSetBlackMarketPurchaseList({ items, purchaseCnt: count });
+};
 const giftQuantityWan = ref(1);
 const securityPassword = ref(""); // 安全密码
 // 头像加载状态
@@ -3474,6 +3820,7 @@ const taskGroupDefinitions = [
       "batchBuyDreamItems",
       "batchMatchAppointment",
       "batchApexGuess",
+      "batchApexVoteTasks",
       "batchSummerAllStarVote",
     ],
   },
@@ -3502,9 +3849,11 @@ const taskGroupDefinitions = [
       "batchBookUpgrade",
       "batchClaimStarRewards",
       "batchClaimNightmareCompass",
+      "batchClaimNightmareGiftPack",
       "batchMarkMailRead",
       "batchDeleteReadMails",
       "batchClaimCdkey",
+      "batchBlackMarketPurchase",
       "legion_storebuygoods",
       "legionStoreBuySkinCoins",
     ],
@@ -5636,7 +5985,7 @@ const batchCampOperation = async (airdrop = false) => {
     } else {
       addLog({
         time: new Date().toLocaleTimeString(),
-        message: "正在读取账号俱乐部与当前装备红淬，用于生成营地队列...",
+        message: "正在读取账号俱乐部与战力/红淬，用于生成营地队列...",
         type: "info",
       });
       const discovered = await Promise.all(accountIds.map((tokenId) =>
@@ -5653,7 +6002,7 @@ const batchCampOperation = async (airdrop = false) => {
               if (!meta.clubId || meta.clubId === "0") throw new Error("未加入俱乐部或未报名营地");
               addLog({
                 time: new Date().toLocaleTimeString(),
-                message: `${meta.tokenName}：${meta.clubName}，当前装备红淬 ${meta.redQuench}`,
+                message: `${meta.tokenName}：${meta.clubName}，战力 ${meta.power || "-"}，当前装备红淬 ${meta.redQuench}`,
                 type: "info",
               });
               return meta;
@@ -5672,7 +6021,9 @@ const batchCampOperation = async (airdrop = false) => {
 
       groups = groupCampAccounts(discovered.filter(Boolean));
       for (const group of groups.values()) {
-        const names = group.map((account) => `${account.tokenName}(红${account.redQuench})`).join(" → ");
+        const names = group
+          .map((account) => `${account.tokenName}(战力${account.power || "-"}·红${account.redQuench})`)
+          .join(" → ");
         addLog({
           time: new Date().toLocaleTimeString(),
           message: `${group[0].clubName} 营地队列：${names}`,
@@ -5696,30 +6047,68 @@ const batchCampOperation = async (airdrop = false) => {
               const runner = airdrop
                 ? runCampAirdropAttackForAccount
                 : runCampAttackForAccount;
+              const send = (cmd, params, timeout) =>
+                tokenStore.sendMessageWithPromise(account.tokenId, cmd, params, timeout);
+              const accountLog = (text, type = "info") => addLog({
+                time: new Date().toLocaleTimeString(),
+                message: `${account.tokenName} ${text}`,
+                type,
+              });
+              const accountDelay = (minimumMs = 0) => new Promise((resolve) =>
+                setTimeout(resolve, Math.max(
+                  minimumMs,
+                  execution.deps.batchSettings.battleDelay || 500,
+                )));
               const result = await runner({
                 tokenId: account.tokenId,
                 roleId: account.roleId,
                 settings,
                 shouldStop: () => execution.cancelled,
-                send: (cmd, params, timeout) =>
-                  tokenStore.sendMessageWithPromise(account.tokenId, cmd, params, timeout),
-                addLog: (text, type = "info") => addLog({
-                  time: new Date().toLocaleTimeString(),
-                  message: `${account.tokenName} ${text}`,
-                  type,
-                }),
-                delay: (minimumMs = 0) => new Promise((resolve) =>
-                  setTimeout(resolve, Math.max(
-                    minimumMs,
-                    execution.deps.batchSettings.battleDelay || 500,
-                  ))),
+                send,
+                addLog: accountLog,
+                delay: accountDelay,
               });
+              // 玩家目标打完仍未凑满 3 次成功时，用剩余次数打空投收尾
+              let airdropSummary = "";
+              if (
+                !airdrop &&
+                !execution.cancelled &&
+                Number(result.aSuccessCnt || 0) < 3
+              ) {
+                accountLog(
+                  `玩家目标阶段结束（今日成功 ${result.aSuccessCnt ?? 0}/3），用剩余次数攻打空投收尾`,
+                );
+                const air = await runCampAirdropAttackForAccount({
+                  roleId: account.roleId,
+                  shouldStop: () => execution.cancelled,
+                  send,
+                  addLog: accountLog,
+                  delay: accountDelay,
+                });
+                result.performed += air.performed;
+                result.successes += air.successes;
+                airdropSummary = `，空投 ${air.performed} 次`;
+              }
               tokenStatus.value[account.tokenId] = "completed";
               addLog({
                 time: new Date().toLocaleTimeString(),
-                message: `=== ${account.tokenName} ${operationName}完成：攻打 ${result.performed} 次，胜利 ${result.successes} 次${airdrop ? "" : `，切磋 ${result.simulations} 次`} ===`,
+                message: `=== ${account.tokenName} ${operationName}完成：攻打 ${result.performed} 次，胜利 ${result.successes} 次${airdrop ? "" : `，换目标 ${result.switched || 0} 次${airdropSummary}`} ===`,
                 type: "success",
               });
+              // 攻打结束（含空投收尾）后，同一条连接内自动领取声望升级任务
+              if (!execution.cancelled) {
+                accountLog("=== 开始领取声望升级任务 ===");
+                await accountDelay();
+                try {
+                  await runCampReputationAndTasks({
+                    send,
+                    shouldStop: () => execution.cancelled,
+                    addLog: accountLog,
+                  });
+                } catch (error) {
+                  accountLog(`声望升级任务领取未完成：${error.message}`, "warning");
+                }
+              }
             });
           } catch (error) {
             tokenStatus.value[account.tokenId] = "failed";
@@ -5790,6 +6179,8 @@ const {
   batchClaimPeachTasks,
   batchGenieSweep,
   batchClaimCdkey,
+  batchBlackMarketPurchase,
+  batchSetBlackMarketPurchaseList,
 } = tasksItem;
 
 const tasksDungeon = createQueuedTasks(createTasksDungeon);
@@ -5817,18 +6208,68 @@ const { batchFootballBet } = tasksFootball;
 const tasksPKRoom = createQueuedTasks(createTasksPKRoom);
 const { batchMatchAppointment } = tasksPKRoom;
 const tasksNightmare = createQueuedTasks(createTasksNightmare);
-const { batchClaimNightmareCompass } = tasksNightmare;
+const { batchClaimNightmareCompass, batchClaimNightmareGiftPack } = tasksNightmare;
 const tasksCamp = createQueuedTasks(createTasksCamp);
-const {
-  batchCampReputationAndTasks,
-  batchCampBonfireLottery,
-} = tasksCamp;
+const { batchCampBonfireLottery } = tasksCamp;
 
 const tasksPet = createQueuedTasks(createTasksPet);
 const { batchPetMerge, batchPetAtlas, batchPetFirstRed } = tasksPet;
 
 const tasksApexGuess = createQueuedTasks(createTasksApexGuess);
 const { batchApexGuess } = tasksApexGuess;
+
+const tasksApexVote = createQueuedTasks(createTasksApexVote);
+const { batchApexVoteTasks } = tasksApexVote;
+
+// ======================
+// 怪异塔助力（伙伴同行）
+// ======================
+const showEvoHelpModal = ref(false);
+const evoHelpSubmitting = ref(false);
+
+// 怪异塔助力的可选账号 = 批量功能列表上方勾选的账号范围
+const evoHelpTokens = computed(() =>
+  tokens.value.filter((token) => selectedTokens.value.includes(token.id)),
+);
+
+const handleEvoHelpSubmit = async (groups = []) => {
+  if (!groups.length) return;
+  const execution = createExecution();
+  evoHelpSubmitting.value = true;
+
+  const involved = new Set();
+  groups.forEach((group) => {
+    if (group.targetTokenId) involved.add(group.targetTokenId);
+    (group.helperTokenIds || []).forEach((id) => involved.add(id));
+  });
+  involved.forEach((id) => {
+    tokenStatus.value[id] = "waiting";
+  });
+
+  const runner = createEvoTowerHelpRunner({
+    tokenStore,
+    tokens,
+    addLog,
+    batchSettings: execution.deps.batchSettings,
+    shouldStop: () => execution.cancelled,
+  });
+
+  try {
+    const result = await runner.run(groups);
+    if (execution.cancelled) message.warning("怪异塔助力已停止");
+    else if (result.failed) message.warning("怪异塔助力结束，存在失败账号，请查看日志");
+    else message.success("怪异塔助力完成");
+    involved.forEach((id) => {
+      if (tokenStatus.value[id] === "waiting") tokenStatus.value[id] = "completed";
+    });
+    showEvoHelpModal.value = false;
+  } catch (error) {
+    message.error(`怪异塔助力失败：${error.message}`);
+  } finally {
+    evoHelpSubmitting.value = false;
+    finishExecution(execution);
+  }
+};
 
 const tasksSummerAllStarVote = createQueuedTasks(createTasksSummerAllStarVote);
 const { batchSummerAllStarVote } = tasksSummerAllStarVote;
@@ -5970,7 +6411,7 @@ const { startBatch } = createQueuedTasks(createDailyTasks);
 const batchTaskRegistry = {
   startBatch, ...tasksHangUp, ...tasksBottle, ...tasksTower, ...tasksCar,
   ...tasksItem, ...tasksDungeon, ...tasksArena, ...tasksStore, ...tasksLegacy,
-  ...tasksFootball, ...tasksPKRoom, ...tasksApexGuess, ...tasksNightmare,
+  ...tasksFootball, ...tasksPKRoom, ...tasksApexGuess, ...tasksApexVote, ...tasksNightmare,
   ...tasksCamp, ...tasksPet, ...tasksSummerAllStarVote,
 };
 
@@ -6550,9 +6991,43 @@ const stopBatch = () => {
 
 .camp-controls {
   display: grid;
-  grid-template-columns: repeat(5, minmax(110px, 1fr)) auto;
+  grid-template-columns: minmax(150px, 220px) auto;
+  justify-content: start;
   gap: 10px;
   align-items: end;
+  margin-top: 10px;
+}
+
+.camp-priority-grid {
+  display: grid;
+  gap: 8px;
+}
+
+.camp-priority-row {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+}
+
+.camp-priority-name {
+  padding-top: 4px;
+  color: #4e5969;
+  font-size: 13px;
+}
+
+.camp-priority-note {
+  grid-column: 2;
+  color: #a0a8b4;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.camp-normal-attack-hint {
+  margin-top: 8px;
+  color: #86909c;
+  font-size: 12px;
+  line-height: 1.5;
 }
 
 .camp-controls label {
@@ -7023,7 +7498,16 @@ const stopBatch = () => {
   }
 
   .camp-controls {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: 1fr;
+  }
+
+  .camp-priority-row {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+
+  .camp-priority-note {
+    grid-column: 1;
   }
 
   .camp-controls > :deep(.n-button) {
@@ -7252,5 +7736,123 @@ const stopBatch = () => {
     align-items: center;
     text-align: left;
   }
+}
+
+/* 黑市清单设置 */
+.purchase-list-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.purchase-list-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 0;
+  border-bottom: 1px dashed #eee;
+}
+
+.purchase-list-info {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.purchase-list-name {
+  font-size: 14px;
+  color: #333;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.purchase-list-sub {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 6px;
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 1.3;
+}
+
+.purchase-list-normal {
+  color: #999;
+  white-space: nowrap;
+}
+
+.purchase-list-hint {
+  color: #d48806;
+}
+
+.purchase-list-stepper {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.purchase-list-discount {
+  width: 72px;
+}
+
+.purchase-list-step-btn {
+  width: 30px;
+  padding: 0;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.purchase-list-count {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 12px;
+  font-size: 14px;
+  color: #666;
+}
+
+.purchase-list-count-label {
+  white-space: nowrap;
+}
+
+.purchase-list-count-tip {
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* 江湖黑市购买（左：商品名称；右列：上金砖价格、下奖励内容） */
+.market-goods-label {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  line-height: 1.45;
+}
+
+.market-goods-title {
+  flex: 0 0 auto;
+  min-width: 76px;
+  font-size: 14px;
+  color: #333;
+  white-space: nowrap;
+}
+
+.market-goods-detail {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.market-goods-price {
+  font-size: 12px;
+  color: #999;
+  white-space: nowrap;
+}
+
+.market-goods-reward {
+  font-size: 12px;
+  color: #999;
 }
 </style>

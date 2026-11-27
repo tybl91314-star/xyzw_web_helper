@@ -28,6 +28,7 @@ export { createTasksFootball } from './tasksFootball.js';
 export { createTasksPKRoom } from './tasksPKRoom.js';
 export { createTasksNightmare } from './tasksNightmare.js';
 export { createTasksApexGuess } from './tasksApexGuess.js';
+export { createTasksApexVote } from './tasksApexVote.js';
 export { createTasksSummerAllStarVote } from './tasksSummerAllStarVote.js';
 export { createTasksCamp } from './tasksCamp.js';
 export { createTasksPet } from './tasksPet.js';
