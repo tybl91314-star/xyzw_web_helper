@@ -5,6 +5,7 @@ import "./assets/styles/global.scss";
 import { createApp } from "vue";
 import { createPinia } from "pinia";
 import naive from "naive-ui";
+import { Capacitor, registerPlugin } from "@capacitor/core";
 import router from "./router";
 import App from "./App.vue";
 // import { i18n } from './locales';
@@ -50,6 +51,30 @@ const applyTheme = () => {
 };
 
 applyTheme();
+
+// Android 端 WebView 是 edge-to-edge：状态栏透明浮在网页内容上，
+// 但 Android WebView 的 env(safe-area-inset-top) 通常返回 0，游戏画面会顶到通知栏。
+// 这里向原生插件取一次真实状态栏高度（CSS px）注入到 :root；取不到时
+// CSS 里的 28px 兜底仍会生效，浏览器（非原生）则完全不产生多余黑边。
+if (Capacitor.isNativePlatform()) {
+  document.documentElement.classList.add("is-native-app");
+  try {
+    const NativeHttp = registerPlugin("NativeHttp");
+    NativeHttp.getSystemBarInsets()
+      .then((insets) => {
+        const root = document.documentElement;
+        if (Number.isFinite(insets?.top) && insets.top > 0) {
+          root.style.setProperty("--native-status-bar-height", `${insets.top}px`);
+        }
+        if (Number.isFinite(insets?.bottom) && insets.bottom > 0) {
+          root.style.setProperty("--native-nav-bar-height", `${insets.bottom}px`);
+        }
+      })
+      .catch(() => {});
+  } catch (_) {
+    // 插件缺失时忽略，交给 CSS 兜底
+  }
+}
 
 // 挂载应用
 app.mount("#app");

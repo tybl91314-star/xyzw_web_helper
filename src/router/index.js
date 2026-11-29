@@ -19,7 +19,9 @@ const my_routes = [
   {
     path: '/game',
     name: 'GameClient',
-    component: () => import('@/views/GameClient.vue'),
+    // 真正的游戏画面由 App.vue 里的常驻 <GameClient> 渲染（v-show 切换显隐），
+    // 这里只做路由占位：切到「批量」等页面时 iframe 不会被销毁重新加载。
+    component: { render: () => null },
     meta: {
       title: '游戏画面',
       requiresToken: true
@@ -53,6 +55,15 @@ const my_routes = [
         component: () => import('@/views/Dashboard.vue'),
         meta: {
           title: '控制台',
+          requiresToken: true
+        }
+      },
+      {
+        path: 'overview',
+        name: 'Overview',
+        component: () => import('@/views/Overview.vue'),
+        meta: {
+          title: '概况',
           requiresToken: true
         }
       },

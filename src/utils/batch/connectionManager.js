@@ -238,18 +238,23 @@ export const isTodayAvailable = (lastTimeSec) => {
 };
 
 /**
- * 计算月度任务进度
- * @returns {number} - 进度百分比（0-1）
+ * 月度补齐的「应达到」进度（2026-11-29 用户指定算法）：
+ * 预留次数 = 本月剩余天数（今天不算）× 每日配额 3，
+ * 应达到 = 目标 - 预留次数，最后一天直接等于目标。
+ * @param {number} target - 月度目标总次数（FISH_TARGET / ARENA_TARGET）
+ * @param {number} [dailyQuota] - 每天预留的次数（默认 3）
+ * @returns {number}
  */
-export const calculateMonthProgress = () => {
+export const calculateMonthlyShouldBe = (target, dailyQuota = 3) => {
   const now = new Date();
   const daysInMonth = new Date(
     now.getFullYear(),
     now.getMonth() + 1,
     0
   ).getDate();
-  const dayOfMonth = now.getDate();
-  return Math.min(1, Math.max(0, dayOfMonth / daysInMonth));
+  // 剩余天数不含今天：最后一天为 0 → 应达到 = 目标
+  const remainingDays = Math.max(0, daysInMonth - now.getDate());
+  return Math.min(target, Math.max(0, target - remainingDays * dailyQuota));
 };
 
 /**

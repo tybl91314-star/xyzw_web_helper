@@ -5,8 +5,16 @@
         <n-notification-provider>
           <n-dialog-provider>
             <div id="app">
+              <!-- 原生 edge-to-edge：状态栏透明后会透出页面底色。这里统一垫一层白底，
+                   配合 MainActivity 的 setAppearanceLightStatusBars(true) 深色图标 -->
+              <div class="native-status-bar-bg"></div>
               <router-view />
-              <MobileBottomNav />
+              <!--
+                游戏 iframe 常驻：首次进入 /game 时创建，之后只用 v-show 切显隐。
+                这样从「批量」等页面切回来时游戏不会被销毁、无需重新加载。
+              -->
+              <GameClient v-if="gameLayerCreated" v-show="isGameRoute" />
+              <MobileBottomNav v-show="!isGameRoute" />
             </div>
           </n-dialog-provider>
         </n-notification-provider>
@@ -16,13 +24,28 @@
 </template>
 
 <script setup>
-import { computed, onMounted, onUnmounted } from "vue";
+import { computed, onMounted, onUnmounted, watch } from "vue";
+import { useRoute } from "vue-router";
 import { darkTheme } from "naive-ui";
 import { useTheme } from "@/composables/useTheme";
 import MobileBottomNav from "@/components/Common/MobileBottomNav.vue";
+import GameClient from "@/views/GameClient.vue";
+import { gameLayerCreated } from "@/stores/gameClientState";
 
 const { isDark, initTheme, setupSystemThemeListener, updateReactiveState } =
   useTheme();
+
+const route = useRoute();
+const isGameRoute = computed(() => route.path === "/game");
+
+// 首次进入 /game 时创建游戏层，创建后永不销毁（只切换显隐）
+watch(
+  isGameRoute,
+  (visible) => {
+    if (visible) gameLayerCreated.value = true;
+  },
+  { immediate: true },
+);
 
 // Naive UI 主题
 const naiveTheme = computed(() => {
@@ -58,12 +81,42 @@ onUnmounted(() => {
 <style>
 /* 主题变量 */
 :root {
+  --game-top-inset: 0px;
   --app-background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
   --text-color: #333;
   --text-secondary: #666;
   --text-tertiary: #999;
   --bg-color: #ffffff;
   --border-color: #e0e0e0;
+}
+
+/*
+ * Android 端 MainActivity 开了 edge-to-edge，状态栏透明浮在 WebView 上；
+ * 而 Android WebView 的 env(safe-area-inset-top) 通常返回 0，游戏画面会顶到
+ * 通知栏。优先用原生插件注入的精确状态栏高度，取不到时退到 28px 兜底。
+ * 浏览器（非原生）保持 0，不会多出黑边。
+ */
+html.is-native-app {
+  --game-top-inset: max(
+    28px,
+    calc(var(--native-status-bar-height, 0px) + 2px),
+    calc(env(safe-area-inset-top) + 4px)
+  );
+}
+
+/* 状态栏让位区统一白底：浏览器端高度为 0 不显示；原生端覆盖顶部 inset 区域。
+   z-index 高于页面内容但低于游戏切换条，且不吃触摸事件。 */
+.native-status-bar-bg {
+  position: fixed;
+  top: 0;
+  right: 0;
+  left: 0;
+  box-sizing: border-box;
+  height: var(--game-top-inset, 0px);
+  padding: 0 !important;
+  background: #ffffff;
+  z-index: 25;
+  pointer-events: none;
 }
 
 /* 深色主题变量 */
@@ -261,7 +314,10 @@ body {
    * 底部导航是 fixed，只有不经过 DefaultLayout 的直属页面需要自行预留高度。
    * 占位放进页面本身，避免 #app 的紫色背景在页面末尾额外露出一截。
    */
-  #app > :not(.mobile-navigation):not(.default-layout) {
+  #app
+    > :not(.mobile-navigation):not(.default-layout):not(.game-client):not(
+      .native-status-bar-bg
+    ) {
     padding-bottom: var(--mobile-bottom-nav-gap) !important;
   }
 

@@ -3,7 +3,7 @@
     <button
       v-if="showGameMenu"
       class="mobile-navigation__backdrop"
-      aria-label="关闭游戏功能菜单"
+      aria-label="关闭功能菜单"
       @click="showGameMenu = false"
     />
 
@@ -11,8 +11,18 @@
       <div
         v-if="showGameMenu"
         class="mobile-game-panel"
-        aria-label="游戏功能分类"
+        aria-label="功能分类"
       >
+        <!-- 概况：展示原先首页里的身份牌 -->
+        <button
+          type="button"
+          class="mobile-game-item mobile-game-item--overview"
+          :class="{ active: route.path === '/admin/overview' }"
+          @click="openOverview"
+        >
+          <n-icon><StatsChart /></n-icon>
+          <span>概况</span>
+        </button>
         <button
           v-for="item in gameSections"
           :key="item.section"
@@ -28,24 +38,37 @@
     </transition>
 
     <nav class="mobile-bottom-nav" aria-label="移动端主导航">
+      <!-- 1. Token（不变） -->
       <router-link to="/tokens" class="mobile-bottom-item">
         <n-icon><PersonCircle /></n-icon>
         <span>Token</span>
       </router-link>
-      <router-link :to="homeTarget" class="mobile-bottom-item">
-        <n-icon><Home /></n-icon>
-        <span>首页</span>
-      </router-link>
+
+      <!-- 2. 游戏画面：点击直接进入游戏前端 -->
       <button
         type="button"
         class="mobile-bottom-item mobile-bottom-item--button"
-        :class="{ active: route.path === '/admin/game-features' }"
+        :class="{ active: route.path === '/game' }"
+        @click="goToGameScreen"
+      >
+        <n-icon><GameController /></n-icon>
+        <span>游戏画面</span>
+      </button>
+
+      <!-- 3. 功能：展开二级菜单（日常/俱乐部/… + 概况） -->
+      <button
+        type="button"
+        class="mobile-bottom-item mobile-bottom-item--button"
+        :class="{ active: isFeatureActive }"
+        aria-label="展开功能分类"
         :aria-expanded="showGameMenu"
         @click="toggleGameMenu"
       >
-        <n-icon><Cube /></n-icon>
-        <span>游戏</span>
+        <n-icon><Grid /></n-icon>
+        <span>功能</span>
       </button>
+
+      <!-- 4. 批量（不变） -->
       <button
         type="button"
         class="mobile-bottom-item mobile-bottom-item--button"
@@ -66,19 +89,21 @@ import { useMessage } from "naive-ui";
 import {
   Build,
   Calendar,
-  Cube,
   Flash,
+  GameController,
   Gift,
-  Home,
+  Grid,
   Layers,
   Leaf,
   People,
   PersonCircle,
   Shield,
+  StatsChart,
   Trophy,
 } from "@vicons/ionicons5";
 import { useTokenStore } from "@/stores/tokenStore";
 import { hasAvailableTokens } from "@/utils/hasAvailableTokens";
+import { openGameInstance } from "@/stores/gameClientState";
 
 const route = useRoute();
 const router = useRouter();
@@ -97,14 +122,17 @@ const gameSections = [
   { label: "切磋", section: "fightPvp", icon: Flash },
 ];
 
-const homeTarget = computed(() =>
-  hasAvailableTokens(tokenStore) ? "/admin/dashboard" : "/",
-);
-
 const activeGameSection = computed(() =>
   route.path === "/admin/game-features"
     ? String(route.query.section || "daily")
     : "",
+);
+
+const isFeatureActive = computed(
+  () =>
+    showGameMenu.value ||
+    route.path === "/admin/game-features" ||
+    route.path === "/admin/overview",
 );
 
 const ensureTokens = () => {
@@ -116,6 +144,22 @@ const ensureTokens = () => {
 const toggleGameMenu = () => {
   if (!ensureTokens()) return;
   showGameMenu.value = !showGameMenu.value;
+};
+
+// 用控制台当前选中的账号打开/切换实例，再进入游戏画面。
+// 已打开的实例保持运行，切屏不重新加载、不断线。
+const goToGameScreen = () => {
+  if (!ensureTokens()) return;
+  const token = tokenStore.selectedToken || tokenStore.gameTokens?.[0];
+  if (token) openGameInstance(token);
+  showGameMenu.value = false;
+  router.push("/game");
+};
+
+const openOverview = () => {
+  if (!ensureTokens()) return;
+  showGameMenu.value = false;
+  router.push("/admin/overview");
 };
 
 const openGameSection = (section) => {
@@ -250,6 +294,21 @@ watch(
     &.active {
       background: var(--primary-color-light);
       color: var(--primary-color);
+    }
+  }
+
+  // 「概况」独占整行：既和原先的二级菜单并列，又是新增的醒目入口
+  .mobile-game-item--overview {
+    grid-column: 1 / -1;
+    justify-content: center;
+    background: var(--primary-color);
+    color: #fff;
+    font-weight: 600;
+
+    &.active {
+      background: var(--primary-color);
+      color: #fff;
+      opacity: 0.86;
     }
   }
 

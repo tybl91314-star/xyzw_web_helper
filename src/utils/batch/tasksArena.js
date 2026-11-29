@@ -29,7 +29,7 @@ export function createTasksArena(deps) {
     pickArenaTargetId,
     getTodayStartSec,
     isTodayAvailable,
-    calculateMonthProgress,
+    calculateMonthlyShouldBe,
     delayConfig,
     loadSettings,
   } = deps;
@@ -264,19 +264,9 @@ export function createTasksArena(deps) {
         const myMonthInfo = act.myMonthInfo || {};
         const fishNum = Number(myMonthInfo?.["2"]?.num || 0);
 
-        const monthProgress = calculateMonthProgress();
-        const now = new Date();
-        const daysInMonth = new Date(
-          now.getFullYear(),
-          now.getMonth() + 1,
-          0,
-        ).getDate();
-        const dayOfMonth = now.getDate();
-        const remainingDays = Math.max(0, daysInMonth - dayOfMonth);
-        const shouldBe =
-          remainingDays === 0
-            ? FISH_TARGET
-            : Math.min(FISH_TARGET, Math.ceil(monthProgress * FISH_TARGET));
+        // 预留算法（2026-11-29 用户指定）：预留 = 本月剩余天数(今天不算)×3，
+        // 应达到 = 目标 - 预留；最后一天剩余 0 天 → 直接补满。
+        const shouldBe = calculateMonthlyShouldBe(FISH_TARGET);
         const need = Math.max(0, shouldBe - fishNum);
         addLog({
           time: new Date().toLocaleTimeString(),
@@ -633,19 +623,8 @@ export function createTasksArena(deps) {
         const myArenaInfo = act.myArenaInfo || {};
         const arenaNum = Number(myArenaInfo?.num || 0);
 
-        const monthProgress = calculateMonthProgress();
-        const now = new Date();
-        const daysInMonth = new Date(
-          now.getFullYear(),
-          now.getMonth() + 1,
-          0,
-        ).getDate();
-        const dayOfMonth = now.getDate();
-        const remainingDays = Math.max(0, daysInMonth - dayOfMonth);
-        const shouldBe =
-          remainingDays === 0
-            ? ARENA_TARGET
-            : Math.min(ARENA_TARGET, Math.ceil(monthProgress * ARENA_TARGET));
+        // 同钓鱼：预留 = 本月剩余天数(今天不算)×3，应达到 = 240 - 预留
+        const shouldBe = calculateMonthlyShouldBe(ARENA_TARGET);
         const need = Math.max(0, shouldBe - arenaNum);
         addLog({
           time: new Date().toLocaleTimeString(),

@@ -13,12 +13,8 @@
               <p>今天是 {{ currentDate }}，继续您的游戏管理之旅吧</p>
             </div>
             <div class="welcome-actions">
-              <n-button
-                type="primary"
-                size="large"
-                @click="router.push('/admin/game-features')"
-              >
-                进入游戏功能
+              <n-button type="primary" size="large" @click="enterGame">
+                进入游戏
               </n-button>
               <n-button size="large" @click="handleManageTokens">
                 管理Token
@@ -41,6 +37,7 @@ import { computed, onMounted } from "vue";
 import { useRouter } from "vue-router";
 import { useMessage } from "naive-ui";
 import { useTokenStore } from "@/stores/tokenStore";
+import { openGameInstance } from "@/stores/gameClientState";
 import IdentityCard from "@/components/Common/IdentityCard.vue";
 
 const router = useRouter();
@@ -59,6 +56,13 @@ const currentDate = computed(() => {
     weekday: "long",
   });
 });
+
+// 用控制台当前选中的账号进入/切换游戏画面（已打开的实例保持运行，不重新加载）
+const enterGame = () => {
+  const token = tokenStore.selectedToken || tokenStore.gameTokens?.[0];
+  if (token) openGameInstance(token);
+  router.push("/game");
+};
 
 const handleManageTokens = () => {
   // 降噪

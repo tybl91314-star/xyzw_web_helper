@@ -106,4 +106,31 @@ public class NativeHttpPlugin extends Plugin {
             }
         });
     }
+
+    /**
+     * 返回系统状态栏 / 导航栏高度（已换算成 CSS px）。
+     * Android 15 强制 edge-to-edge 后状态栏透明浮在 WebView 上，而 WebView 的
+     * env(safe-area-inset-top) 通常返回 0，网页层拿不到真实高度。这里由原生
+     * 读取后注入 CSS 变量，供游戏画面做顶部让位，避免与通知栏时间/图标重叠。
+     */
+    @PluginMethod
+    public void getSystemBarInsets(PluginCall call) {
+        try {
+            android.content.res.Resources res = getContext().getResources();
+            float density = res.getDisplayMetrics().density;
+
+            int statusId = res.getIdentifier("status_bar_height", "dimen", "android");
+            int statusPx = statusId > 0 ? res.getDimensionPixelSize(statusId) : 0;
+
+            int navId = res.getIdentifier("navigation_bar_height", "dimen", "android");
+            int navPx = navId > 0 ? res.getDimensionPixelSize(navId) : 0;
+
+            JSObject result = new JSObject();
+            result.put("top", density > 0 ? Math.round(statusPx / density) : 0);
+            result.put("bottom", density > 0 ? Math.round(navPx / density) : 0);
+            call.resolve(result);
+        } catch (Exception error) {
+            call.reject("读取系统栏高度失败: " + error.getMessage(), error);
+        }
+    }
 }
